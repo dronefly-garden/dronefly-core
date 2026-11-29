@@ -5,7 +5,6 @@ which is then fairly easy to render to other formats as needed.
 """
 
 from __future__ import annotations
-from collections.abc import Callable
 import copy
 from datetime import datetime as dt
 import re
@@ -1593,85 +1592,141 @@ def _format_stat_count(stat: StatCount, url: str | None = None) -> str:
     return count_text
 
 
-def _format_meta_value(count: int, url: str | None, with_link: bool) -> str:
+def _format_meta_value(count: int, url: str | None) -> str:
     text = f"{count:,}"
-    if with_link and url:
+    if url:
         return format_link(text, url)
     return text
 
 
 class UserFormatter(BaseFormatter):
-    def __init__(self, profile: UserProfile | User):
-        if isinstance(profile, User):
-            self.profile = UserProfile(user=profile)
-        else:
-            self.profile = profile
-        self.user = self.profile.user
+    def __init__(
+        self,
+        profile: UserProfile,
+        *,
+        with_link: bool = False,
+    ) -> None:
+        self.profile = profile
+        self.user = profile.user
+        self.with_link = with_link
 
-    def format(self, with_link: bool = True) -> str:
-        """Format the user profile as canonical Markdown."""
-        header = (
-            format_user_link(self.user) if with_link else format_user_name(self.user)
-        )
-        lines = [f"**{header}**"]
+    @property
+    def user_url(self) -> str:
+        return f"{WWW_BASE_URL}/people/{self.user.login}"
 
-        for proj_stats in self.profile.project_stats:
-            lines.append(
-                self._format_project_stats_line(proj_stats, with_link=with_link)
-            )
+    def format_title(self, with_link: bool | None = None) -> str:
+        link = self.with_link if with_link is None else with_link
+        return format_user_link(self.user) if link else format_user_name(self.user)
 
-        meta = self._meta_parts(with_link=with_link)
-        if meta:
-            lines.append(" · ".join(meta))
-
+    def format_description(self) -> str:
+        """Format the body (project stats + meta counts) without the title."""
+        lines: list[str] = []
+        for stats in self.profile.project_stats:
+            lines.append(self._format_project_line(stats))
+        lines.append(" · ".join(self._meta_parts()))
         return "\n".join(lines)
 
-    def format_rich(
-        self,
-        with_link: bool = True,
-        transform_prose: Callable[[str], str] | None = None,
-    ) -> Group:
-        """Format the user profile as a Rich Group with a borderless stats table."""
-        header_raw = (
-            f"**{format_user_link(self.user)}**"
-            if with_link
-            else f"**{format_user_name(self.user)}**"
+    def format(self, join_title: bool = True) -> str | tuple[str, str]:
+        title = self.format_title()
+        description = self.format_description()
+        if join_title:
+            return f"{title}\n{description}" if description else title
+        return (title, description)
+
+    def format_rich(self, *, console: Console | None = None) -> Group:
+        return Group(
+            Markdown(self.format_title()),
+            self._build_project_stats_table(console=console),
+            Markdown(" · ".join(self._meta_parts())),
         )
-        header_md = transform_prose(header_raw) if transform_prose else header_raw
 
-        table = self._build_project_stats_table(with_link=with_link)
+    def format_embed_dict(
+        self,
+        *,
+        description_prefix: str = "",
+        description_suffix: str = "",
+    ) -> dict[str, object]:
+        """Return a dict suitable for `discord.Embed.from_dict`."""
+        title = self.format_title(with_link=False)
+        description = f"{description_prefix}{description_suffix}".strip()
 
-        renderables: list[object] = [Markdown(header_md), table]
-        meta = self._meta_parts(with_link=with_link)
-        if meta:
-            meta_raw = " · ".join(meta)
-            meta_md = transform_prose(meta_raw) if transform_prose else meta_raw
-            renderables.append(Markdown(meta_md))
+        fields: list[dict[str, object]] = []
+        for stats in self.profile.project_stats:
+            project_id = (
+                stats.project_id
+                if stats.project_id is not None
+                else (stats.project.id if stats.project else None)
+            )
+            raw_label = stats.abbrev or (
+                stats.project.title if stats.project else "All"
+            )
+            label = escape_markdown(raw_label, ignore_links=True)
+            if stats.emoji:
+                label = f"{stats.emoji} {label}"
 
-        return Group(*renderables)
+            obs_url, spp_url, taxa_url = self._project_urls(project_id)
+            parts = [
+                _format_stat_count(stats.obs, obs_url),
+                _format_stat_count(stats.spp, spp_url),
+                _format_stat_count(stats.taxa, taxa_url),
+            ]
+            fields.append(
+                {
+                    "name": f"Obs / Spp / Leaf taxa ({label})",
+                    "value": " / ".join(parts),
+                    "inline": True,
+                }
+            )
 
-    def _meta_parts(self, with_link: bool = True) -> list[str]:
-        parts: list[str] = []
         ident_count = self.profile.identifications_count or 0
-        ident_url = build_identifications_url(self.user.id) if with_link else None
-        parts.append(
-            f"**Identifications:** "
-            f"{_format_meta_value(ident_count, ident_url, with_link)}"
+        fields.append(
+            {
+                "name": "Ids",
+                "value": format_link(
+                    f"{ident_count:,}", build_identifications_url(self.user.id)
+                ),
+                "inline": True,
+            }
         )
 
         annot_count = self.profile.annotations_count or 0
-        annot_url = build_annotations_url(self.user.id) if with_link else None
+        fields.append(
+            {
+                "name": "Annotations",
+                "value": format_link(
+                    f"{annot_count:,}", build_annotations_url(self.user.id)
+                ),
+                "inline": True,
+            }
+        )
+
+        embed_dict: dict[str, object] = {
+            "title": title,
+            "url": self.user_url,
+            "fields": fields,
+        }
+        if description:
+            embed_dict["description"] = description
+        return embed_dict
+
+    def _meta_parts(self) -> list[str]:
+        parts: list[str] = []
+        ident_count = self.profile.identifications_count or 0
+        ident_url = build_identifications_url(self.user.id)
         parts.append(
-            f"**Annotations:** "
-            f"{_format_meta_value(annot_count, annot_url, with_link)}"
+            f"**Identifications:** " f"{_format_meta_value(ident_count, ident_url)}"
+        )
+
+        annot_count = self.profile.annotations_count or 0
+        annot_url = build_annotations_url(self.user.id)
+        parts.append(
+            f"**Annotations:** " f"{_format_meta_value(annot_count, annot_url)}"
         )
         return parts
 
     def _project_urls(
-        self, project_id: int | None, with_link: bool
+        self, project_id: int | None
     ) -> tuple[str | None, str | None, str | None]:
-        if not with_link:
-            return None, None, None
         return (
             build_observations_url(self.user.id, project_id, view="observations"),
             build_observations_url(
@@ -1680,9 +1735,7 @@ class UserFormatter(BaseFormatter):
             build_observations_url(self.user.id, project_id, view="species"),
         )
 
-    def _format_project_stats_line(
-        self, stats: ProjectUserStats, with_link: bool = True
-    ) -> str:
+    def _format_project_stats_line(self, stats: ProjectUserStats) -> str:
         project_id = (
             stats.project_id
             if stats.project_id is not None
@@ -1692,10 +1745,10 @@ class UserFormatter(BaseFormatter):
         label = escape_markdown(raw_label, ignore_links=True)
         if stats.emoji:
             label = f"{stats.emoji} {label}"
-        if with_link and stats.project and stats.project.url:
+        if stats.project and stats.project.url:
             label = format_link(label, stats.project.url)
 
-        obs_url, spp_url, taxa_url = self._project_urls(project_id, with_link)
+        obs_url, spp_url, taxa_url = self._project_urls(project_id)
         counts = " / ".join(
             [
                 _format_stat_count(stats.obs, obs_url),
@@ -1707,7 +1760,6 @@ class UserFormatter(BaseFormatter):
 
     def _build_project_stats_table(
         self,
-        with_link: bool = True,
         *,
         console: Console | None = None,
     ) -> Table:
@@ -1734,7 +1786,7 @@ class UserFormatter(BaseFormatter):
             )
             project_style = (
                 _markdown_link_style(stats.project.url, console=console)
-                if (with_link and stats.project and stats.project.url)
+                if (stats.project and stats.project.url)
                 else None
             )
 
@@ -1743,7 +1795,7 @@ class UserFormatter(BaseFormatter):
                 project_text.append(f"{stats.emoji} ")
             project_text.append(raw_label, style=project_style)
 
-            obs_url, spp_url, taxa_url = self._project_urls(project_id, with_link)
+            obs_url, spp_url, taxa_url = self._project_urls(project_id)
             table.add_row(
                 project_text,
                 _rich_stat_cell(stats.obs, obs_url, console=console),

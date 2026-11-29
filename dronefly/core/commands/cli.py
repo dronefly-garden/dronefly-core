@@ -1,5 +1,7 @@
 from requests import HTTPError
 
+from rich.console import Console
+
 from ..constants import (
     CONFIG_PATH,
     RANK_EQUIVALENTS,
@@ -49,6 +51,10 @@ def _check_obs_query_fields(query_response):
 
 
 class CLICommands(Commands):
+    def __init__(self, console: Console = Console(), **kwargs):
+        super().__init__(**kwargs)
+        self.console = console
+
     async def life(self, ctx: Context, *args):
         """List lifelist of taxa"""
         _args = " ".join(args) or "by me"
@@ -466,7 +472,7 @@ class CLICommands(Commands):
                 formatter = UserFormatter(profile)
             except (ArgumentError, LookupError) as err:
                 return str(err)
-            return await self._format_user_profile(formatter, with_link=True)
+            return await self._format_user_profile(formatter)
 
     async def user_add(self, ctx: Context, user_abbrev: str, user_id: str):
         """Add user to user table"""
@@ -526,11 +532,9 @@ class CLICommands(Commands):
     async def _format_user_profile(
         self,
         formatter: UserFormatter,
-        *,
-        with_link: bool = True,
     ):
         if self.format == Format.rich and hasattr(formatter, "format_rich"):
-            return formatter.format_rich(with_link=with_link)
+            return formatter.format_rich(console=self.console)
 
         markdown_text = await self._get_formatted_page(formatter)
         return self._simple_format_markdown(markdown_text)
