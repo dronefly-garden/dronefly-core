@@ -31,6 +31,7 @@ class BaseWorkspace:
 class Workspace(BaseWorkspace):
     """Domain model representing a logical workspace (e.g., guild or CLI environment)."""
 
+    event_projects: dict[str, dict] = field(factory=dict)
     places: dict[str, int] = field(factory=dict)
     projects: dict[str, int] = field(factory=dict)
     users: dict[str, dict] = field(factory=dict)

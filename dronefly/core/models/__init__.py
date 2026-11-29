@@ -6,3 +6,4 @@ from .user import *  # noqa: F401,F403
 from .user_count import *  # noqa: F401,F403
 from .place_count import *  # noqa: F401,F403
 from .context import *  # noqa: F401,F403
+from .stats import *  # noqa: F401,F403

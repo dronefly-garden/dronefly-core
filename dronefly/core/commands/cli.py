@@ -9,6 +9,7 @@ from ..constants import (
 )
 from ..parsers.constants import VALID_OBS_SORT_BY
 from ..query import (
+    build_user_profile,
     get_place_count,
     get_user_count,
     get_user_count_total,
@@ -458,10 +459,13 @@ class CLICommands(Commands):
         """Show user"""
         with self.inat_client.set_ctx(ctx) as client:
             try:
-                user = await match_user(client, user_str)
-            except ArgumentError as err:
+                matched_user = await match_user(client, user_str)
+                if not matched_user:
+                    return "Any user."
+                profile = await build_user_profile(client, matched_user, ctx.workspace)
+            except (ArgumentError, LookupError) as err:
                 return str(err)
-            return self._format_markdown(UserFormatter(user).format())
+            return self._format_markdown(UserFormatter(profile).format())
 
     async def user_add(self, ctx: Context, user_abbrev: str, user_id: str):
         """Add user to user table"""

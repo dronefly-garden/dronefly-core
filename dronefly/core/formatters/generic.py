@@ -9,6 +9,7 @@ import copy
 from datetime import datetime as dt
 import re
 from typing import TYPE_CHECKING, Optional, Union
+from urllib.parse import urlencode
 
 if TYPE_CHECKING:
     from ..query import QueryResponse
@@ -31,6 +32,8 @@ from pyinaturalist import (
     User,
 )
 from pyinaturalist.constants import ROOT_TAXON_ID
+from rich.table import Table
+from rich.text import Text
 
 from ..constants import (
     TAXON_PRIMARY_RANKS,
@@ -41,8 +44,11 @@ from ..models import (
     BaseCountFormatter,
     BaseFormatter,
     ListFormatter,
+    ProjectUserStats,
+    StatCount,
     TaxonListMetadata,
     UserCount,
+    UserProfile,
 )
 from ..utils import included_ranks
 from .constants import (
@@ -1498,23 +1504,196 @@ class QualifiedTaxonFormatter(TaxonFormatter):
             return " ".join(description)
 
 
+def build_observations_url(
+    user_id: int,
+    project_id: int | None = None,
+    *,
+    view: str = "observations",
+    hrank: str | None = None,
+    verifiable: str = "any",
+    base_url: str = WWW_BASE_URL,
+) -> str:
+    params: dict[str, object] = {
+        "user_id": user_id,
+        "view": view,
+        "verifiable": verifiable,
+    }
+    if project_id:
+        params["project_id"] = project_id
+    if hrank:
+        params["hrank"] = hrank
+    return f"{base_url.rstrip('/')}/observations?{urlencode(params)}"
+
+
+def _format_stat_count(stat: StatCount, url: str | None = None) -> str:
+    count_text = f"{stat.count:,}"
+    if url:
+        count_text = format_link(count_text, url)
+    if stat.rank is not None:
+        count_text += f" (#{stat.rank:,})"
+    return count_text
+
+
 class UserFormatter(BaseFormatter):
     def __init__(
         self,
-        user: User,
+        profile: UserProfile | User,
     ):
         """
         Parameters
         ----------
-        user: User
-            The user to format.
+        profile: UserProfile | User
+            The user profile (or raw User) to format.
         """
-        self.user = user
+        if isinstance(profile, User):
+            self.profile = UserProfile(user=profile)
+        else:
+            self.profile = profile
+        self.user = self.profile.user
 
-    def format(self, with_link: bool = True):
-        """Format the user as markdown.
+    def format(self, with_link: bool = True) -> str:
+        """Format the user profile as markdown."""
+        header = (
+            format_user_link(self.user) if with_link else format_user_name(self.user)
+        )
+        lines = [f"**{header}**\n"]
 
-        with_link: bool, optional
-            Link to user's profile.
-        """
-        return format_user_link(self.user) if with_link else format_user_name(self.user)
+        lines.append(
+            self._format_project_stats_table(
+                self.profile.project_stats, with_link=with_link
+            )
+        )
+        # lines.append(
+        #     build_project_stats_table(
+        #         self.user.id,
+        #         self.profile.project_stats, with_link=with_link,
+        #     )
+        # )
+
+        meta = []
+        if self.profile.identifications_count:
+            meta.append(f"**Identifications:** {self.profile.identifications_count:,}")
+        if self.profile.annotations_count:
+            meta.append(f"**Annotations:** {self.profile.annotations_count:,}")
+        if meta:
+            lines.append(" · ".join(meta))
+
+        return "\n".join(lines)
+
+    def _format_project_stats_table(
+        self, project_stats: list[ProjectUserStats], with_link: bool = True
+    ) -> str:
+        headers = ["Project", "Obs", "Spp", "Leaf taxa"]
+        sep = "| --- | --- | --- | --- |"
+        rows = ["| " + " | ".join(headers) + " |", sep]
+
+        for stats in project_stats:
+            project_id = (
+                stats.project_id
+                if stats.project_id is not None
+                else (stats.project.id if stats.project else None)
+            )
+            raw_label = stats.abbrev or (
+                stats.project.title if stats.project else "All"
+            )
+            label = escape_markdown(raw_label, ignore_links=True)
+            if stats.emoji:
+                label = f"{stats.emoji} {label}"
+            if with_link and stats.project and stats.project.url:
+                label = format_link(label, stats.project.url)
+
+            obs_url = (
+                build_observations_url(self.user.id, project_id, view="observations")
+                if with_link
+                else None
+            )
+            spp_url = (
+                build_observations_url(
+                    self.user.id, project_id, view="species", hrank="species"
+                )
+                if with_link
+                else None
+            )
+            taxa_url = (
+                build_observations_url(self.user.id, project_id, view="species")
+                if with_link
+                else None
+            )
+
+            row_cells = [
+                label,
+                _format_stat_count(stats.obs, obs_url),
+                _format_stat_count(stats.spp, spp_url),
+                _format_stat_count(stats.taxa, taxa_url),
+            ]
+            rows.append("| " + " | ".join(row_cells) + " |")
+
+        return "\n".join(rows)
+
+
+def _rich_stat_cell(stat: StatCount, url: str | None = None) -> Text:
+    label = f"{stat.count:,}"
+    if url:
+        cell = Text.from_markup(f"[link={url}]{label}[/link]")
+    else:
+        cell = Text(label)
+    if stat.rank is not None:
+        cell.append(f" (#{stat.rank:,})")
+    return cell
+
+
+def build_project_stats_table(
+    user_id: int,
+    project_stats: list[ProjectUserStats],
+    *,
+    with_link: bool = True,
+) -> Table:
+    table = Table(
+        box=None,
+        show_header=True,
+        header_style="bold",
+        pad_edge=False,
+        padding=(0, 2),
+    )
+    table.add_column("Project", no_wrap=True)
+    table.add_column("Obs", justify="right")
+    table.add_column("Spp", justify="right")
+    table.add_column("Leaf taxa", justify="right")
+
+    for stats in project_stats:
+        project_id = (
+            stats.project_id
+            if stats.project_id is not None
+            else (stats.project.id if stats.project else None)
+        )
+        raw_label = stats.abbrev or (stats.project.title if stats.project else "All")
+        project_text = Text(raw_label)
+        if stats.emoji:
+            project_text = Text.assemble(f"{stats.emoji} ", project_text)
+        if with_link and stats.project and stats.project.url:
+            project_text.stylize(f"link {stats.project.url}")
+
+        obs_url = (
+            build_observations_url(user_id, project_id, view="observations")
+            if with_link
+            else None
+        )
+        spp_url = (
+            build_observations_url(user_id, project_id, view="species", hrank="species")
+            if with_link
+            else None
+        )
+        taxa_url = (
+            build_observations_url(user_id, project_id, view="species")
+            if with_link
+            else None
+        )
+
+        table.add_row(
+            project_text,
+            _rich_stat_cell(stats.obs, obs_url),
+            _rich_stat_cell(stats.spp, spp_url),
+            _rich_stat_cell(stats.taxa, taxa_url),
+        )
+
+    return table
