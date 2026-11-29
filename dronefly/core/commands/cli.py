@@ -463,9 +463,10 @@ class CLICommands(Commands):
                 if not matched_user:
                     return "Any user."
                 profile = await build_user_profile(client, matched_user, ctx.workspace)
+                formatter = UserFormatter(profile)
             except (ArgumentError, LookupError) as err:
                 return str(err)
-            return self._format_markdown(UserFormatter(profile).format())
+            return await self._format_user_profile(formatter, with_link=True)
 
     async def user_add(self, ctx: Context, user_abbrev: str, user_id: str):
         """Add user to user table"""
@@ -521,3 +522,15 @@ class CLICommands(Commands):
             response += "3. Restart dronefly-cli."
 
             return self._simple_format_markdown(response)
+
+    async def _format_user_profile(
+        self,
+        formatter: UserFormatter,
+        *,
+        with_link: bool = True,
+    ):
+        if self.format == Format.rich and hasattr(formatter, "format_rich"):
+            return formatter.format_rich(with_link=with_link)
+
+        markdown_text = await self._get_formatted_page(formatter)
+        return self._simple_format_markdown(markdown_text)

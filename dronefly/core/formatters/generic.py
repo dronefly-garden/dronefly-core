@@ -5,6 +5,7 @@ which is then fairly easy to render to other formats as needed.
 """
 
 from __future__ import annotations
+from collections.abc import Callable
 import copy
 from datetime import datetime as dt
 import re
@@ -32,6 +33,9 @@ from pyinaturalist import (
     User,
 )
 from pyinaturalist.constants import ROOT_TAXON_ID
+from rich.console import Console, Group
+from rich.markdown import Markdown
+from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
@@ -1525,6 +1529,61 @@ def build_observations_url(
     return f"{base_url.rstrip('/')}/observations?{urlencode(params)}"
 
 
+def _markdown_link_style(url: str, console: Console | None = None) -> Style:
+    base = (console or Console()).get_style("markdown.link")
+    return Style(
+        color=base.color,
+        bgcolor=base.bgcolor,
+        bold=base.bold,
+        italic=base.italic,
+        underline=base.underline,
+        strike=base.strike,
+        dim=base.dim,
+        link=url,
+    )
+
+
+def _rich_stat_cell(
+    stat: StatCount,
+    url: str | None = None,
+    *,
+    console: Console | None = None,
+) -> Text:
+    count_str = f"{stat.count:,}"
+    cell = Text()
+    if url:
+        cell.append(count_str, style=_markdown_link_style(url, console=console))
+    else:
+        cell.append(count_str)
+    if stat.rank is not None:
+        cell.append(f" (#{stat.rank:,})")
+    return cell
+
+
+def build_identifications_url(
+    user_id: int,
+    *,
+    base_url: str = WWW_BASE_URL,
+) -> str:
+    params = {"user_id": user_id}
+    return f"{base_url.rstrip('/')}/identifications?{urlencode(params)}"
+
+
+def build_annotations_url(
+    user_id: int,
+    *,
+    place_id: str = "any",
+    verifiable: str = "any",
+    base_url: str = WWW_BASE_URL,
+) -> str:
+    params = {
+        "annotation_user_id": user_id,
+        "place_id": place_id,
+        "verifiable": verifiable,
+    }
+    return f"{base_url.rstrip('/')}/observations?{urlencode(params)}"
+
+
 def _format_stat_count(stat: StatCount, url: str | None = None) -> str:
     count_text = f"{stat.count:,}"
     if url:
@@ -1534,17 +1593,15 @@ def _format_stat_count(stat: StatCount, url: str | None = None) -> str:
     return count_text
 
 
+def _format_meta_value(count: int, url: str | None, with_link: bool) -> str:
+    text = f"{count:,}"
+    if with_link and url:
+        return format_link(text, url)
+    return text
+
+
 class UserFormatter(BaseFormatter):
-    def __init__(
-        self,
-        profile: UserProfile | User,
-    ):
-        """
-        Parameters
-        ----------
-        profile: UserProfile | User
-            The user profile (or raw User) to format.
-        """
+    def __init__(self, profile: UserProfile | User):
         if isinstance(profile, User):
             self.profile = UserProfile(user=profile)
         else:
@@ -1552,42 +1609,120 @@ class UserFormatter(BaseFormatter):
         self.user = self.profile.user
 
     def format(self, with_link: bool = True) -> str:
-        """Format the user profile as markdown."""
+        """Format the user profile as canonical Markdown."""
         header = (
             format_user_link(self.user) if with_link else format_user_name(self.user)
         )
-        lines = [f"**{header}**\n"]
+        lines = [f"**{header}**"]
 
-        lines.append(
-            self._format_project_stats_table(
-                self.profile.project_stats, with_link=with_link
+        for proj_stats in self.profile.project_stats:
+            lines.append(
+                self._format_project_stats_line(proj_stats, with_link=with_link)
             )
-        )
-        # lines.append(
-        #     build_project_stats_table(
-        #         self.user.id,
-        #         self.profile.project_stats, with_link=with_link,
-        #     )
-        # )
 
-        meta = []
-        if self.profile.identifications_count:
-            meta.append(f"**Identifications:** {self.profile.identifications_count:,}")
-        if self.profile.annotations_count:
-            meta.append(f"**Annotations:** {self.profile.annotations_count:,}")
+        meta = self._meta_parts(with_link=with_link)
         if meta:
             lines.append(" · ".join(meta))
 
         return "\n".join(lines)
 
-    def _format_project_stats_table(
-        self, project_stats: list[ProjectUserStats], with_link: bool = True
-    ) -> str:
-        headers = ["Project", "Obs", "Spp", "Leaf taxa"]
-        sep = "| --- | --- | --- | --- |"
-        rows = ["| " + " | ".join(headers) + " |", sep]
+    def format_rich(
+        self,
+        with_link: bool = True,
+        transform_prose: Callable[[str], str] | None = None,
+    ) -> Group:
+        """Format the user profile as a Rich Group with a borderless stats table."""
+        header_raw = (
+            f"**{format_user_link(self.user)}**"
+            if with_link
+            else f"**{format_user_name(self.user)}**"
+        )
+        header_md = transform_prose(header_raw) if transform_prose else header_raw
 
-        for stats in project_stats:
+        table = self._build_project_stats_table(with_link=with_link)
+
+        renderables: list[object] = [Markdown(header_md), table]
+        meta = self._meta_parts(with_link=with_link)
+        if meta:
+            meta_raw = " · ".join(meta)
+            meta_md = transform_prose(meta_raw) if transform_prose else meta_raw
+            renderables.append(Markdown(meta_md))
+
+        return Group(*renderables)
+
+    def _meta_parts(self, with_link: bool = True) -> list[str]:
+        parts: list[str] = []
+        if self.profile.identifications_count:
+            ident_url = build_identifications_url(self.user.id) if with_link else None
+            parts.append(
+                f"**Identifications:** "
+                f"{_format_meta_value(self.profile.identifications_count, ident_url, with_link)}"
+            )
+        if self.profile.annotations_count:
+            annot_url = build_annotations_url(self.user.id) if with_link else None
+            parts.append(
+                f"**Annotations:** "
+                f"{_format_meta_value(self.profile.annotations_count, annot_url, with_link)}"
+            )
+        return parts
+
+    def _project_urls(
+        self, project_id: int | None, with_link: bool
+    ) -> tuple[str | None, str | None, str | None]:
+        if not with_link:
+            return None, None, None
+        return (
+            build_observations_url(self.user.id, project_id, view="observations"),
+            build_observations_url(
+                self.user.id, project_id, view="species", hrank="species"
+            ),
+            build_observations_url(self.user.id, project_id, view="species"),
+        )
+
+    def _format_project_stats_line(
+        self, stats: ProjectUserStats, with_link: bool = True
+    ) -> str:
+        project_id = (
+            stats.project_id
+            if stats.project_id is not None
+            else (stats.project.id if stats.project else None)
+        )
+        raw_label = stats.abbrev or (stats.project.title if stats.project else "All")
+        label = escape_markdown(raw_label, ignore_links=True)
+        if stats.emoji:
+            label = f"{stats.emoji} {label}"
+        if with_link and stats.project and stats.project.url:
+            label = format_link(label, stats.project.url)
+
+        obs_url, spp_url, taxa_url = self._project_urls(project_id, with_link)
+        counts = " / ".join(
+            [
+                _format_stat_count(stats.obs, obs_url),
+                _format_stat_count(stats.spp, spp_url),
+                _format_stat_count(stats.taxa, taxa_url),
+            ]
+        )
+        return f"* **{label}:** {counts}"
+
+    def _build_project_stats_table(
+        self,
+        with_link: bool = True,
+        *,
+        console: Console | None = None,
+    ) -> Table:
+        table = Table(
+            box=None,
+            show_header=True,
+            header_style="bold",
+            pad_edge=False,
+            padding=(0, 2),
+        )
+        table.add_column("Project", no_wrap=True)
+        table.add_column("Obs", justify="right")
+        table.add_column("Spp", justify="right")
+        table.add_column("Leaf taxa", justify="right")
+
+        for stats in self.profile.project_stats:
             project_id = (
                 stats.project_id
                 if stats.project_id is not None
@@ -1596,104 +1731,23 @@ class UserFormatter(BaseFormatter):
             raw_label = stats.abbrev or (
                 stats.project.title if stats.project else "All"
             )
-            label = escape_markdown(raw_label, ignore_links=True)
+            project_style = (
+                _markdown_link_style(stats.project.url, console=console)
+                if (with_link and stats.project and stats.project.url)
+                else None
+            )
+
+            project_text = Text()
             if stats.emoji:
-                label = f"{stats.emoji} {label}"
-            if with_link and stats.project and stats.project.url:
-                label = format_link(label, stats.project.url)
+                project_text.append(f"{stats.emoji} ")
+            project_text.append(raw_label, style=project_style)
 
-            obs_url = (
-                build_observations_url(self.user.id, project_id, view="observations")
-                if with_link
-                else None
-            )
-            spp_url = (
-                build_observations_url(
-                    self.user.id, project_id, view="species", hrank="species"
-                )
-                if with_link
-                else None
-            )
-            taxa_url = (
-                build_observations_url(self.user.id, project_id, view="species")
-                if with_link
-                else None
+            obs_url, spp_url, taxa_url = self._project_urls(project_id, with_link)
+            table.add_row(
+                project_text,
+                _rich_stat_cell(stats.obs, obs_url, console=console),
+                _rich_stat_cell(stats.spp, spp_url, console=console),
+                _rich_stat_cell(stats.taxa, taxa_url, console=console),
             )
 
-            row_cells = [
-                label,
-                _format_stat_count(stats.obs, obs_url),
-                _format_stat_count(stats.spp, spp_url),
-                _format_stat_count(stats.taxa, taxa_url),
-            ]
-            rows.append("| " + " | ".join(row_cells) + " |")
-
-        return "\n".join(rows)
-
-
-def _rich_stat_cell(stat: StatCount, url: str | None = None) -> Text:
-    label = f"{stat.count:,}"
-    if url:
-        cell = Text.from_markup(f"[link={url}]{label}[/link]")
-    else:
-        cell = Text(label)
-    if stat.rank is not None:
-        cell.append(f" (#{stat.rank:,})")
-    return cell
-
-
-def build_project_stats_table(
-    user_id: int,
-    project_stats: list[ProjectUserStats],
-    *,
-    with_link: bool = True,
-) -> Table:
-    table = Table(
-        box=None,
-        show_header=True,
-        header_style="bold",
-        pad_edge=False,
-        padding=(0, 2),
-    )
-    table.add_column("Project", no_wrap=True)
-    table.add_column("Obs", justify="right")
-    table.add_column("Spp", justify="right")
-    table.add_column("Leaf taxa", justify="right")
-
-    for stats in project_stats:
-        project_id = (
-            stats.project_id
-            if stats.project_id is not None
-            else (stats.project.id if stats.project else None)
-        )
-        raw_label = stats.abbrev or (stats.project.title if stats.project else "All")
-        project_text = Text(raw_label)
-        if stats.emoji:
-            project_text = Text.assemble(f"{stats.emoji} ", project_text)
-        if with_link and stats.project and stats.project.url:
-            project_text.stylize(f"link {stats.project.url}")
-
-        obs_url = (
-            build_observations_url(user_id, project_id, view="observations")
-            if with_link
-            else None
-        )
-        spp_url = (
-            build_observations_url(user_id, project_id, view="species", hrank="species")
-            if with_link
-            else None
-        )
-        taxa_url = (
-            build_observations_url(user_id, project_id, view="species")
-            if with_link
-            else None
-        )
-
-        table.add_row(
-            project_text,
-            _rich_stat_cell(stats.obs, obs_url),
-            _rich_stat_cell(stats.spp, spp_url),
-            _rich_stat_cell(stats.taxa, taxa_url),
-        )
-
-    return table
+        return table
