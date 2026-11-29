@@ -1652,18 +1652,19 @@ class UserFormatter(BaseFormatter):
 
     def _meta_parts(self, with_link: bool = True) -> list[str]:
         parts: list[str] = []
-        if self.profile.identifications_count:
-            ident_url = build_identifications_url(self.user.id) if with_link else None
-            parts.append(
-                f"**Identifications:** "
-                f"{_format_meta_value(self.profile.identifications_count, ident_url, with_link)}"
-            )
-        if self.profile.annotations_count:
-            annot_url = build_annotations_url(self.user.id) if with_link else None
-            parts.append(
-                f"**Annotations:** "
-                f"{_format_meta_value(self.profile.annotations_count, annot_url, with_link)}"
-            )
+        ident_count = self.profile.identifications_count or 0
+        ident_url = build_identifications_url(self.user.id) if with_link else None
+        parts.append(
+            f"**Identifications:** "
+            f"{_format_meta_value(ident_count, ident_url, with_link)}"
+        )
+
+        annot_count = self.profile.annotations_count or 0
+        annot_url = build_annotations_url(self.user.id) if with_link else None
+        parts.append(
+            f"**Annotations:** "
+            f"{_format_meta_value(annot_count, annot_url, with_link)}"
+        )
         return parts
 
     def _project_urls(
