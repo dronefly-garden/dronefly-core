@@ -18,6 +18,7 @@ class ProjectUserStats:
 
     project_id: int
     project: Project
+    main: bool = False
     abbrev: Optional[str] = None
     emoji: Optional[str] = None
     obs: StatCount = field(factory=StatCount)

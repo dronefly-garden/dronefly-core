@@ -93,17 +93,24 @@ async def get_project_user_stats(
     abbrev: Optional[str] = None,
     emoji: Optional[str] = None,
     with_rank: bool = True,
+    workspace: Optional[Workspace] = None,
 ) -> ProjectUserStats:
     """Build ProjectUserStats for a single project or pseudo-project 0 when project is None."""
     project_id = project.id if project else 0
     obs = await get_user_project_stats(
         client, project_id, user, category="obs", with_rank=with_rank
     )
+    main = False
+    if workspace and workspace.event_projects:
+        event_project = workspace.event_projects.get(abbrev)
+        if event_project:
+            main = event_project.get("main")
     if obs.count == 0:
         zero = StatCount(count=0, rank=None)
         return ProjectUserStats(
             project_id=project_id,
             project=project,
+            main=main,
             abbrev=abbrev,
             emoji=emoji,
             obs=obs,
@@ -120,6 +127,7 @@ async def get_project_user_stats(
     return ProjectUserStats(
         project_id=project_id,
         project=project,
+        main=main,
         abbrev=abbrev,
         emoji=emoji,
         obs=obs,
@@ -166,6 +174,7 @@ async def build_user_profile(
             abbrev=abbrev,
             emoji=cfg.get("emoji"),
             with_rank=False,
+            workspace=workspace,
         )
         project_stats.append(stats)
 

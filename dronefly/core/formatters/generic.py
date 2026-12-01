@@ -61,6 +61,8 @@ from .constants import (
 )
 from dronefly.core.utils import lifelists_url_from_query_response, obs_url_from_v1
 
+DEFAULT_MASTER_PROJECT_EMOJI = "\N{WHITE HEAVY CHECK MARK}"
+
 MEANS_LABEL_DESC = {
     "endemic": "endemic to",
     "native": "native in",
@@ -1599,6 +1601,26 @@ def _format_meta_value(count: int, url: str | None) -> str:
     return text
 
 
+def _sort_project_stats_ever_first(
+    project_stats: list[ProjectUserStats],
+) -> list[ProjectUserStats]:
+    """Return a new list with `ever` (if present, even with project_id=0) first."""
+    ever_items = [s for s in project_stats if s.abbrev == "ever"]
+    other_items = [s for s in project_stats if s.abbrev != "ever"]
+    return ever_items + other_items
+
+
+def _resolve_master_badge(
+    project_stats: list[ProjectUserStats],
+    default_emoji: str = DEFAULT_MASTER_PROJECT_EMOJI,
+) -> str | None:
+    """Resolve badge emoji strictly from the `ever` project when marked main."""
+    for stats in project_stats:
+        if stats.abbrev == "ever" and getattr(stats, "main", False):
+            return stats.emoji or default_emoji
+    return None
+
+
 class UserFormatter(BaseFormatter):
     def __init__(
         self,
@@ -1616,12 +1638,15 @@ class UserFormatter(BaseFormatter):
 
     def format_title(self, with_link: bool | None = None) -> str:
         link = self.with_link if with_link is None else with_link
-        return format_user_link(self.user) if link else format_user_name(self.user)
+        base = format_user_link(self.user) if link else format_user_name(self.user)
+        badge = _resolve_master_badge(self.profile.project_stats)
+        title_badge = f" {badge}" if badge else ""
+        return f"{base}{title_badge}"
 
     def format_description(self) -> str:
         """Format the body (project stats + meta counts) without the title."""
         lines: list[str] = []
-        for stats in self.profile.project_stats:
+        for stats in _sort_project_stats_ever_first(self.profile.project_stats):
             lines.append(self._format_project_line(stats))
         lines.append(" · ".join(self._meta_parts()))
         return "\n".join(lines)
@@ -1644,11 +1669,10 @@ class UserFormatter(BaseFormatter):
         self,
         *,
         description_prefix: str = "",
-        description_suffix: str = "",
     ) -> dict[str, object]:
         """Return a dict suitable for `discord.Embed.from_dict`."""
-        title = self.format_title(with_link=False)
-        description = f"{description_prefix}{description_suffix}".strip()
+        title = self.format_title(with_link=True)
+        description = f"{description_prefix}{title}".strip()
 
         fields: list[dict[str, object]] = []
         for stats in self.profile.project_stats:
@@ -1661,8 +1685,6 @@ class UserFormatter(BaseFormatter):
                 stats.project.title if stats.project else "All"
             )
             label = escape_markdown(raw_label, ignore_links=True)
-            if stats.emoji:
-                label = f"{stats.emoji} {label}"
 
             obs_url, spp_url, taxa_url = self._project_urls(project_id)
             parts = [
