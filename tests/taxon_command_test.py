@@ -5,7 +5,6 @@
 
 import asyncio
 import re
-from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
@@ -13,7 +12,7 @@ import pytest_asyncio
 from dronefly.core.commands.exceptions import ArgumentError
 from dronefly.core.commands.cli import CLICommands
 from dronefly.core.models.context import Context  # noqa: F401
-from dronefly.core.models.workspace import load_workspace
+from dronefly.core.models.workspace import CoreConfigWorkspace
 
 from tests.conftest import MINIMAL_WORKSPACE_TOML
 
@@ -26,11 +25,8 @@ def ctx():
 @pytest_asyncio.fixture(loop_scope="session")
 async def cmd():
     event_loop = asyncio.get_running_loop()
-    with patch(
-        "dronefly.core.commands.base.load_workspace",
-        side_effect=lambda data=None: load_workspace(data or MINIMAL_WORKSPACE_TOML),
-    ):
-        yield CLICommands(loop=event_loop)
+    workspace = CoreConfigWorkspace.from_toml(MINIMAL_WORKSPACE_TOML)
+    return CLICommands(loop=event_loop, workspace=workspace)
 
 
 # TODO: Mock communication with iNatClient

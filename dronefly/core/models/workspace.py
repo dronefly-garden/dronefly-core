@@ -27,7 +27,7 @@ class BaseWorkspace:
         raise NotImplementedError
 
 
-@define
+@define(slots=False)
 class Workspace(BaseWorkspace):
     """Domain model representing a logical workspace (e.g., guild or CLI environment)."""
 
@@ -79,14 +79,23 @@ class Workspace(BaseWorkspace):
         return found
 
 
-def load_workspace(data: Optional[str] = None) -> Workspace:
-    raw = {}
-    try:
-        if data:
-            raw = tomllib.loads(data)
-        else:
-            with open(CONFIG_PATH, "rb") as config_file:
-                raw = tomllib.load(config_file)
-    except FileNotFoundError:
-        pass
-    return Workspace(**raw)
+@define
+class CoreConfigWorkspace(Workspace):
+    """Workspace loaded from Dronefly's TOML config."""
+
+    @classmethod
+    def from_toml(cls, data: Optional[str] = None) -> "CoreConfigWorkspace":
+        raw = {}
+        try:
+            if data:
+                raw = tomllib.loads(data)
+            else:
+                with open(CONFIG_PATH, "rb") as config_file:
+                    raw = tomllib.load(config_file)
+        except FileNotFoundError:
+            pass
+        return cls(**raw)
+
+
+def load_workspace(data: Optional[str] = None) -> CoreConfigWorkspace:
+    return CoreConfigWorkspace.from_toml(data)

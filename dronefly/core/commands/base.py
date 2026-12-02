@@ -1,12 +1,12 @@
 import asyncio
 from inspect import signature
 import re
-from typing import Union
+from typing import Optional, Union
 
 from rich.markdown import Markdown
 from ..parsers import NaturalParser
 from ..clients.inat import iNatClient
-from ..models import BaseFormatter, load_workspace, ListFormatter
+from ..models import BaseFormatter, load_workspace, ListFormatter, Workspace
 from .constants import (
     Format,
     RICH_BQ_END_PAT,
@@ -35,6 +35,7 @@ class Commands:
         self,
         loop: asyncio.BaseEventLoop,
         format: Format = Format.discord_markdown,
+        workspace: Optional[Workspace] = None,
     ):
         self.loop = loop
         # TODO: platform: dronefly.Platform
@@ -42,7 +43,7 @@ class Commands:
         self.format = format
         self.inat_client = iNatClient(loop=loop)
         self.parser = NaturalParser()
-        self.workspace = load_workspace()
+        self.workspace = workspace if workspace is not None else load_workspace()
 
     def _parse(self, query_str):
         return self.parser.parse(query_str)
