@@ -142,9 +142,8 @@ async def build_user_profile(
     workspace: Optional[Workspace] = None,
 ) -> UserProfile:
     """Build a workspace-scoped UserProfile for the given user."""
-    event_projects = (
-        workspace.event_projects if workspace and workspace.event_projects else {}
-    )
+    event_projects = await workspace.get_event_projects() if workspace else {}
+    is_member = await workspace.is_member(user.id) if workspace else True
 
     main_projects = {
         int(cfg.get("project_id", 0)): (abbrev, cfg)
@@ -183,4 +182,5 @@ async def build_user_profile(
         identifications_count=getattr(user, "identifications_count", 0) or 0,
         annotations_count=getattr(user, "annotated_observations_count", 0) or 0,
         project_stats=project_stats,
+        is_member=is_member,
     )

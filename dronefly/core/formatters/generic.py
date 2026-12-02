@@ -1639,9 +1639,12 @@ class UserFormatter(BaseFormatter):
     def format_title(self, with_link: bool | None = None) -> str:
         link = self.with_link if with_link is None else with_link
         base = format_user_link(self.user) if link else format_user_name(self.user)
-        badge = _resolve_master_badge(self.profile.project_stats)
-        title_badge = f" {badge}" if badge else ""
-        return f"{base}{title_badge}"
+        badge = (
+            _resolve_master_badge(self.profile.project_stats)
+            if self.profile.is_member
+            else None
+        )
+        return f"{base} {badge}" if badge else base
 
     def format_description(self) -> str:
         """Format the body (project stats + meta counts) without the title."""

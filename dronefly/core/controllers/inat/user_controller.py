@@ -22,7 +22,7 @@ class UserController(pyiNatUserController):
     ) -> Paginator[User]:
         """Get iNat users for list of dronefly users"""
         inat_user_ids = [
-            await self.client.ctx.workspace.user_id(dronefly_user)
+            await self.client.ctx.workspace.inat_user_id(dronefly_user)
             for dronefly_user in dronefly_users
         ]
         return self.client.paginate(

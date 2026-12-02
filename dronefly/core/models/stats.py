@@ -34,6 +34,7 @@ class UserProfile:
     identifications_count: int = 0
     annotations_count: int = 0
     project_stats: list[ProjectUserStats] = field(factory=list)
+    is_member: bool = False
 
 
 __all__ = [

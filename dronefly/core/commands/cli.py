@@ -469,7 +469,7 @@ class CLICommands(Commands):
                 if not matched_user:
                     return "Any user."
                 profile = await build_user_profile(client, matched_user, ctx.workspace)
-                formatter = UserFormatter(profile)
+                formatter = UserFormatter(profile, with_link=True)
             except (ArgumentError, LookupError) as err:
                 return str(err)
             return await self._format_user_profile(formatter)

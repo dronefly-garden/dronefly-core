@@ -43,21 +43,25 @@ class TestModels:
         workspace = Workspace(
             projects=test_projects, places=test_places, users=test_users
         )
-        assert await workspace.place_id("ns") == test_places["ns"]
-        assert await workspace.place_id("xyz") is None
-        assert await workspace.project_id("ever") == test_projects["ever"]
-        assert await workspace.project_id("xyz") is None
+        assert await workspace.inat_place_id("ns") == test_places["ns"]
+        assert await workspace.inat_place_id("xyz") is None
+        assert await workspace.inat_project_id("ever") == test_projects["ever"]
+        assert await workspace.inat_project_id("xyz") is None
         assert await workspace.user(1) == test_users.get("1")
-        assert await workspace.user_id(1) == test_users.get("1").get("inat_user_id")
+        assert await workspace.inat_user_id(1) == test_users.get("1").get(
+            "inat_user_id"
+        )
 
     @pytest.mark.asyncio(loop_scope="session")
     async def test_load_config(
         self, test_projects, test_places, test_users, test_config
     ):
         workspace = load_workspace(test_config)
-        assert await workspace.place_id("ns") == test_places["ns"]
-        assert await workspace.place_id("xyz") is None
-        assert await workspace.project_id("ever") == test_projects["ever"]
-        assert await workspace.project_id("xyz") is None
+        assert await workspace.inat_place_id("ns") == test_places["ns"]
+        assert await workspace.inat_place_id("xyz") is None
+        assert await workspace.inat_project_id("ever") == test_projects["ever"]
+        assert await workspace.inat_project_id("xyz") is None
         assert await workspace.user(1) == test_users.get("1")
-        assert await workspace.user_id(1) == test_users.get("1").get("inat_user_id")
+        assert await workspace.inat_user_id(1) == test_users.get("1").get(
+            "inat_user_id"
+        )

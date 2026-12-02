@@ -137,7 +137,7 @@ async def match_project(client, project_str):
     project = None
     workspace = client.ctx.workspace if client.ctx else None
     if workspace:
-        project_id = await workspace.project_id(project_str)
+        project_id = await workspace.inat_project_id(project_str)
 
     if not project_id and project_str.isdigit():
         project_id = project_str
@@ -166,7 +166,7 @@ async def match_place(client, place_str):
     place = None
     workspace = client.ctx.workspace if client.ctx else None
     if workspace:
-        place_id = await workspace.place_id(place_str)
+        place_id = await workspace.inat_place_id(place_str)
 
     if not place_id and place_str.isdigit():
         place_id = place_str
@@ -216,7 +216,7 @@ async def match_user(client, user_str):
         #   in the workspace
         workspace = client.ctx.workspace if client.ctx else None
         if workspace:
-            user_id = await workspace.user_id(user_str)
+            user_id = await workspace.inat_user_id(user_str)
     if not user_id:
         user_id = user_str
     try:

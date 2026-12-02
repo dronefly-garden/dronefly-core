@@ -12,18 +12,28 @@ class BaseWorkspace:
         """Return Dronefly user record for name_or_id if configured."""
         raise NotImplementedError
 
-    async def user_id(self, name_or_id: Union[str, int]) -> Optional[Union[int, str]]:
+    async def inat_user_id(
+        self, name_or_id: Union[str, int]
+    ) -> Optional[Union[int, str]]:
         """Return iNat user id for name_or_id if configured."""
         raise NotImplementedError
 
-    async def place_id(
+    async def inat_place_id(
         self, abbrev: Union[str, int], user: Optional[Union[str, int]] = None
     ) -> Optional[int]:
         """Return iNat place id if abbrev is defined (including 'home' resolution)."""
         raise NotImplementedError
 
-    async def project_id(self, abbrev: str) -> Optional[int]:
+    async def inat_project_id(self, abbrev: str) -> Optional[int]:
         """Return iNat project id if abbrev is defined."""
+        raise NotImplementedError
+
+    async def get_event_projects(self) -> dict[str, dict]:
+        """Return configured event projects mapping."""
+        raise NotImplementedError
+
+    async def is_member(self, user: Union[str, int]) -> bool:
+        """Return True if the given user belongs to this workspace."""
         raise NotImplementedError
 
 
@@ -35,21 +45,24 @@ class Workspace(BaseWorkspace):
     places: dict[str, int] = field(factory=dict)
     projects: dict[str, int] = field(factory=dict)
     users: dict[str, dict] = field(factory=dict)
-    default_place_id: Optional[int] = None
+    default_inat_place_id: Optional[int] = None
     default_user: Optional[Union[str, int]] = None
     parent: Optional["Workspace"] = None
 
-    async def user(self, name_or_id: Union[str, int]) -> Optional[dict]:
-        found = self.users.get(str(name_or_id))
+    async def user(self, user_ref: Union[str, int]) -> Optional[dict]:
+        key = str(user_ref).lstrip("#")
+        found = self.users.get(key)
         if found is None and self.parent:
-            found = await self.parent.user(name_or_id)
+            found = await self.parent.user(key)
         return found
 
-    async def user_id(self, name_or_id: Union[str, int]) -> Optional[Union[int, str]]:
-        record = await self.user(name_or_id)
+    async def inat_user_id(
+        self, user_ref: Union[str, int]
+    ) -> Optional[Union[int, str]]:
+        record = await self.user(user_ref)
         return record.get("inat_user_id") if record else None
 
-    async def place_id(
+    async def inat_place_id(
         self, abbrev: Union[str, int], user: Optional[Union[str, int]] = None
     ) -> Optional[int]:
         if isinstance(abbrev, int) or (isinstance(abbrev, str) and abbrev.isnumeric()):
@@ -62,24 +75,35 @@ class Workspace(BaseWorkspace):
                 record = await self.user(target_user)
                 if record and record.get("inat_place_id"):
                     return record["inat_place_id"]
-            if self.default_place_id is not None:
-                return self.default_place_id
-            return await self.parent.place_id("home") if self.parent else None
+            if self.default_inat_place_id is not None:
+                return self.default_inat_place_id
+            return await self.parent.inat_place_id("home") if self.parent else None
 
         found = self.places.get(key)
         if found is None and self.parent:
-            found = await self.parent.place_id(key)
+            found = await self.parent.inat_place_id(key)
         return found
 
-    async def project_id(self, abbrev: str) -> Optional[int]:
+    async def inat_project_id(self, abbrev: str) -> Optional[int]:
         key = abbrev.lower()
         found = self.projects.get(key)
         if found is None and self.parent:
-            found = await self.parent.project_id(key)
+            found = await self.parent.inat_project_id(key)
         return found
 
+    async def get_event_projects(self) -> dict[str, dict]:
+        if self.event_projects:
+            return self.event_projects
+        if self.parent:
+            return await self.parent.get_event_projects()
+        return {}
 
-@define
+    async def is_member(self, user_ref: Union[str, int]) -> bool:
+        record = await self.user(user_ref)
+        return bool(record.get("is_member", False)) if record is not None else False
+
+
+@define(slots=False)
 class CoreConfigWorkspace(Workspace):
     """Workspace loaded from Dronefly's TOML config."""
 
