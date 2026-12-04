@@ -91,6 +91,26 @@ class Workspace(BaseWorkspace):
             found = await self.parent.inat_project_id(key)
         return found
 
+    async def user_id(
+        self, user_ref: Union[str, int], anywhere: bool = True
+    ) -> Optional[Union[int, str]]:
+        """Discord-facing alias for `inat_user_id`.
+
+        Accepts a local user key or a Discord-style object with an `id`
+        attribute. `anywhere` is accepted for interface compatibility;
+        scoping is workspace-specific.
+        """
+        return await self.inat_user_id(getattr(user_ref, "id", user_ref))
+
+    async def place_id(self, abbrev: str, discord_user=None) -> Optional[int]:
+        """Discord-facing alias for `inat_place_id` with Discord-style user refs."""
+        user = (
+            getattr(discord_user, "id", discord_user)
+            if discord_user is not None
+            else None
+        )
+        return await self.inat_place_id(abbrev, user)
+
     async def get_event_projects(self) -> dict[str, dict]:
         if self.event_projects:
             return self.event_projects

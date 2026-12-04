@@ -112,6 +112,22 @@ class TestModels:
         assert await workspace.is_member("2") is False
 
     @pytest.mark.asyncio(loop_scope="session")
+    async def test_discord_aliases(self, test_places, test_users):
+        class FakeDiscordUser:
+            def __init__(self, id):  # pylint: disable=redefined-builtin
+                self.id = id
+
+        workspace = Workspace(places=test_places, users=test_users)
+        expected_user_id = test_users["1"]["inat_user_id"]
+        assert await workspace.user_id(1) == expected_user_id
+        assert await workspace.user_id("#1") == expected_user_id
+        assert await workspace.user_id(FakeDiscordUser(1)) == expected_user_id
+        assert await workspace.user_id(999) is None
+        assert await workspace.place_id("home", FakeDiscordUser(1)) == test_places["ns"]
+        assert await workspace.place_id("home") is None
+        assert await workspace.place_id("ns") == test_places["ns"]
+
+    @pytest.mark.asyncio(loop_scope="session")
     async def test_parent_fallback(self, test_event_projects, test_users):
         parent = Workspace(
             event_projects=test_event_projects,
