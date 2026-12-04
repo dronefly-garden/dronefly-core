@@ -8,34 +8,7 @@ from pyinaturalist.models import User
 from dronefly.core.models import Workspace
 from dronefly.core.query.stats import build_user_profile
 
-
-class FakePaginator:
-    def __init__(self, count):
-        self._count = count
-
-    async def async_count(self):
-        return self._count
-
-
-class FakeObservations:
-    def __init__(self, search_count=0, species_count=0):
-        self.search_total = search_count
-        self.species_total = species_count
-        self.search_calls = []
-        self.species_calls = []
-
-    def search(self, **kwargs):
-        self.search_calls.append(kwargs)
-        return FakePaginator(self.search_total)
-
-    async def species_count(self, **kwargs):
-        self.species_calls.append(kwargs)
-        return self.species_total
-
-
-class FakeClient:
-    def __init__(self, search_count=0, species_count=0):
-        self.observations = FakeObservations(search_count, species_count)
+from tests.conftest import FakeClient
 
 
 @pytest.fixture

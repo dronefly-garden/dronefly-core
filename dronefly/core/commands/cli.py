@@ -1,7 +1,6 @@
 from requests import HTTPError
 
 from rich.console import Console
-from typing import Optional
 
 from ..constants import (
     CONFIG_PATH,
@@ -18,6 +17,7 @@ from ..query import (
     get_user_count_total,
     match_place,
     match_user,
+    parse_user_reference,
     prepare_query,
     prepare_query_for_search_obs,
     QueryResponse,
@@ -49,15 +49,6 @@ def _check_obs_query_fields(query_response):
         raise ArgumentError(
             f"Invalid `sort by`. Must be one of: `{', '.join(VALID_OBS_SORT_BY.keys())}`"
         )
-
-
-def _normalize_user_ref(raw_ref: Optional[object]) -> Optional[str]:
-    if raw_ref is None:
-        return None
-    val = str(raw_ref).strip()
-    if not val:
-        return None
-    return val if val.startswith("#") else f"#{val}"
 
 
 class CLICommands(Commands):
@@ -475,22 +466,17 @@ class CLICommands(Commands):
         """Show user"""
         with self.inat_client.set_ctx(ctx) as client:
             try:
-                cleaned = user_str.strip()
-                if not cleaned or cleaned.lower() == "me":
-                    user_ref = _normalize_user_ref(ctx.workspace.default_user)
-                elif cleaned.startswith("#"):
-                    user_ref = _normalize_user_ref(cleaned)
-                else:
-                    user_ref = None
-
-                matched_user = await match_user(client, cleaned)
+                reference = parse_user_reference(
+                    user_str, default_user_ref=ctx.workspace.default_user
+                )
+                matched_user = await match_user(client, reference.match_value)
                 if not matched_user:
                     return "Any user."
                 profile = await build_user_profile(
                     client,
                     matched_user,
                     ctx.workspace,
-                    user_ref=user_ref,
+                    user_ref=reference.local_ref,
                 )
                 formatter = UserFormatter(profile, with_link=True)
             except (ArgumentError, LookupError) as err:
