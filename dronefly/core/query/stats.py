@@ -1,6 +1,6 @@
 # dronefly/core/query/stats.py
 import inspect
-from typing import Optional
+from typing import Optional, Union
 
 from pyinaturalist.models import Project, User
 
@@ -101,10 +101,11 @@ async def get_project_user_stats(
         client, project_id, user, category="obs", with_rank=with_rank
     )
     main = False
-    if workspace and workspace.event_projects:
-        event_project = workspace.event_projects.get(abbrev)
+    if workspace and abbrev:
+        event_projects = await workspace.get_event_projects()
+        event_project = event_projects.get(abbrev)
         if event_project:
-            main = event_project.get("main")
+            main = bool(event_project.get("main", False))
     if obs.count == 0:
         zero = StatCount(count=0, rank=None)
         return ProjectUserStats(
@@ -140,10 +141,15 @@ async def build_user_profile(
     client,
     user: User,
     workspace: Optional[Workspace] = None,
+    user_ref: Optional[Union[str, int]] = None,
 ) -> UserProfile:
     """Build a workspace-scoped UserProfile for the given user."""
     event_projects = await workspace.get_event_projects() if workspace else {}
-    is_member = await workspace.is_member(user.id) if workspace else True
+    is_member = (
+        await workspace.is_member(user_ref)
+        if workspace is not None and user_ref is not None
+        else False
+    )
 
     main_projects = {
         int(cfg.get("project_id", 0)): (abbrev, cfg)

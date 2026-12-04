@@ -1639,18 +1639,23 @@ class UserFormatter(BaseFormatter):
     def format_title(self, with_link: bool | None = None) -> str:
         link = self.with_link if with_link is None else with_link
         base = format_user_link(self.user) if link else format_user_name(self.user)
-        badge = (
-            _resolve_master_badge(self.profile.project_stats)
-            if self.profile.is_member
-            else None
-        )
+        badge = None
+        if self.profile.is_member:
+            # The master badge is primarily driven by the workspace's `ever` main
+            # event project (which may override the default emoji), but membership
+            # alone is enough to earn the default badge even when no such project
+            # row is present in the profile stats.
+            badge = (
+                _resolve_master_badge(self.profile.project_stats)
+                or DEFAULT_MASTER_PROJECT_EMOJI
+            )
         return f"{base} {badge}" if badge else base
 
     def format_description(self) -> str:
         """Format the body (project stats + meta counts) without the title."""
         lines: list[str] = []
         for stats in _sort_project_stats_ever_first(self.profile.project_stats):
-            lines.append(self._format_project_line(stats))
+            lines.append(self._format_project_stats_line(stats))
         lines.append(" · ".join(self._meta_parts()))
         return "\n".join(lines)
 
@@ -1768,8 +1773,6 @@ class UserFormatter(BaseFormatter):
         )
         raw_label = stats.abbrev or (stats.project.title if stats.project else "All")
         label = escape_markdown(raw_label, ignore_links=True)
-        if stats.emoji:
-            label = f"{stats.emoji} {label}"
         if stats.project and stats.project.url:
             label = format_link(label, stats.project.url)
 
@@ -1816,8 +1819,6 @@ class UserFormatter(BaseFormatter):
             )
 
             project_text = Text()
-            if stats.emoji:
-                project_text.append(f"{stats.emoji} ")
             project_text.append(raw_label, style=project_style)
 
             obs_url, spp_url, taxa_url = self._project_urls(project_id)

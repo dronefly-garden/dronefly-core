@@ -1,0 +1,93 @@
+# pylint: disable=missing-function-docstring
+"""Tests for UserFormatter master badge rendering."""
+
+import pytest
+
+from pyinaturalist.models import User
+
+from dronefly.core.formatters.generic import (
+    DEFAULT_MASTER_PROJECT_EMOJI,
+    UserFormatter,
+    format_user_name,
+)
+from dronefly.core.models.stats import ProjectUserStats, StatCount, UserProfile
+
+
+@pytest.fixture
+def user():
+    return User(id=123, login="tester", name="Test User")
+
+
+@pytest.fixture
+def ever_stats():
+    return ProjectUserStats(
+        project_id=0,
+        project=None,
+        main=True,
+        abbrev="ever",
+        emoji=None,
+        obs=StatCount(count=5),
+        spp=StatCount(count=3),
+        taxa=StatCount(count=3),
+    )
+
+
+def make_profile(user, project_stats, is_member):
+    return UserProfile(
+        user=user,
+        identifications_count=10,
+        annotations_count=2,
+        project_stats=project_stats,
+        is_member=is_member,
+    )
+
+
+def test_title_badge_for_member_with_ever_project(user, ever_stats):
+    profile = make_profile(user, [ever_stats], is_member=True)
+    formatter = UserFormatter(profile)
+    assert (
+        formatter.format_title()
+        == f"{format_user_name(user)} {DEFAULT_MASTER_PROJECT_EMOJI}"
+    )
+
+
+def test_title_badge_uses_configured_ever_emoji(user, ever_stats):
+    ever_stats.emoji = ":star:"
+    profile = make_profile(user, [ever_stats], is_member=True)
+    formatter = UserFormatter(profile)
+    title = formatter.format_title()
+    assert title == f"{format_user_name(user)} :star:"
+    assert DEFAULT_MASTER_PROJECT_EMOJI not in title
+
+
+def test_title_badge_defaults_without_ever_project(user):
+    profile = make_profile(user, [], is_member=True)
+    formatter = UserFormatter(profile)
+    assert (
+        formatter.format_title()
+        == f"{format_user_name(user)} {DEFAULT_MASTER_PROJECT_EMOJI}"
+    )
+
+
+def test_title_has_no_badge_for_non_member(user, ever_stats):
+    profile = make_profile(user, [ever_stats], is_member=False)
+    formatter = UserFormatter(profile)
+    assert formatter.format_title() == format_user_name(user)
+
+
+def test_embed_dict_title_and_description_carry_badge(user, ever_stats):
+    profile = make_profile(user, [ever_stats], is_member=True)
+    formatter = UserFormatter(profile, with_link=False)
+    embed_dict = formatter.format_embed_dict(description_prefix="<@999> is ")
+    assert embed_dict["title"].endswith(DEFAULT_MASTER_PROJECT_EMOJI)
+    assert embed_dict["description"].startswith("<@999> is ")
+    assert embed_dict["description"].endswith(DEFAULT_MASTER_PROJECT_EMOJI)
+    assert embed_dict["description"].count(DEFAULT_MASTER_PROJECT_EMOJI) == 1
+
+
+def test_embed_dict_without_badge_for_non_member(user, ever_stats):
+    profile = make_profile(user, [ever_stats], is_member=False)
+    formatter = UserFormatter(profile)
+    embed_dict = formatter.format_embed_dict(description_prefix="<@999> is ")
+    assert DEFAULT_MASTER_PROJECT_EMOJI not in embed_dict["title"]
+    assert DEFAULT_MASTER_PROJECT_EMOJI not in embed_dict["description"]
