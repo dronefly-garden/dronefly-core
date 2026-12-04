@@ -1,4 +1,7 @@
 from typing import TYPE_CHECKING
+from itertools import zip_longest
+import re
+from time import time
 from urllib.parse import urlencode
 
 from pyinaturalist import COMMON_RANKS, RANK_LEVELS
@@ -8,6 +11,31 @@ from dronefly.core.formatters.constants import WWW_BASE_URL
 
 if TYPE_CHECKING:
     from dronefly.core.query.query import QueryResponse
+
+DEQUOTE = re.compile(r'^"?(.*?)"?$')
+
+
+def dequote(value: str) -> str:
+    """Remove a single pair of surrounding double-quotes, if present."""
+    return re.sub(DEQUOTE, r"\1", value)
+
+
+def grouper(iterable, n, fillvalue=None):
+    """Collect data into fixed-length chunks or blocks.
+
+    grouper('ABCDEFG', 3, 'x') --> ABC DEF Gxx
+    """
+    args = [iter(iterable)] * n
+    return zip_longest(*args, fillvalue=fillvalue)
+
+
+def cache_busting_id() -> str:
+    """A unique id suitable to bust a cache of a URL preview (unfurl).
+
+    Append this string to any URL that a chat platform previews to bust the
+    platform's cache of the preview.
+    """
+    return str(int(time() % 10000)).zfill(4)
 
 
 def included_ranks(per_rank: str):
