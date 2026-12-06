@@ -1,8 +1,27 @@
-from typing import Optional, Union
+from __future__ import annotations
+
+from pathlib import Path
 import tomllib
+from typing import Any, Iterable, Optional, Union
+
 from attrs import define, field
 
 from ..constants import CONFIG_PATH
+from ..controllers.scope_resolver import (
+    ReadOnlyTomlOverlay,
+    ResolvedValue,
+    ScopeResolver,
+)
+from ..controllers.workspace_controller import WorkspaceController
+from ..models.workspace_db import (
+    ScopeKey,
+    ScopeLinkRecord,
+    ScopeMembershipRecord,
+    ScopeRecord,
+    ScopedAliasRecord,
+    ScopedSettingRecord,
+    UserProfileRecord,
+)
 
 
 class BaseWorkspace:
@@ -143,3 +162,263 @@ class CoreConfigWorkspace(Workspace):
 
 def load_workspace(data: Optional[str] = None) -> CoreConfigWorkspace:
     return CoreConfigWorkspace.from_toml(data)
+
+
+class LayeredWorkspace:
+    """Writable SQLite workspace paired with a read-only TOML seed/override layer."""
+
+    def __init__(
+        self,
+        controller: WorkspaceController,
+        *,
+        toml_overlay: Optional[ReadOnlyTomlOverlay] = None,
+        resolver: Optional[ScopeResolver] = None,
+    ) -> None:
+        self._controller = controller
+        self._toml_overlay = toml_overlay or ReadOnlyTomlOverlay()
+        self._resolver = resolver or ScopeResolver(
+            link_provider=self._controller.get_linked_scope_keys,
+            toml_overlay=self._toml_overlay,
+        )
+
+    @classmethod
+    def from_paths(
+        cls,
+        db_path: str | Path,
+        *,
+        config_path: Optional[str | Path] = None,
+        timeout: float = 30.0,
+    ) -> "LayeredWorkspace":
+        """Open a workspace from a SQLite database path and optional read-only TOML file."""
+        controller = WorkspaceController.from_path(str(db_path), timeout=timeout)
+        overlay = (
+            ReadOnlyTomlOverlay.from_file(config_path)
+            if config_path is not None
+            else ReadOnlyTomlOverlay()
+        )
+        return cls(controller, toml_overlay=overlay)
+
+    @property
+    def controller(self) -> WorkspaceController:
+        return self._controller
+
+    @property
+    def resolver(self) -> ScopeResolver:
+        return self._resolver
+
+    def close(self) -> None:
+        """Close the underlying SQLite connection."""
+        self._controller.close()
+
+    # --- Scope & Link Operations ---
+
+    async def get_or_create_scope(
+        self,
+        scope_key: ScopeKey,
+        *,
+        label: Optional[str] = None,
+    ) -> ScopeRecord:
+        return await self._controller.get_or_create_scope(scope_key, label=label)
+
+    async def link_scopes(
+        self,
+        source_key: ScopeKey,
+        target_key: ScopeKey,
+        *,
+        relation: str = "inherits",
+        priority: int = 0,
+    ) -> ScopeLinkRecord:
+        return await self._controller.link_scopes(
+            source_key,
+            target_key,
+            relation=relation,
+            priority=priority,
+        )
+
+    async def unlink_scopes(
+        self,
+        source_key: ScopeKey,
+        target_key: ScopeKey,
+        *,
+        relation: Optional[str] = None,
+    ) -> int:
+        return await self._controller.unlink_scopes(
+            source_key,
+            target_key,
+            relation=relation,
+        )
+
+    async def list_links(self, source_key: ScopeKey) -> list[ScopeLinkRecord]:
+        return await self._controller.list_links(source_key)
+
+    # --- Settings (Resolve + Write/Delete) ---
+
+    async def resolve_setting(
+        self,
+        name: str,
+        seed_scopes: Iterable[ScopeKey],
+        *,
+        follow_links: bool = True,
+        max_depth: Optional[int] = None,
+        default: Any = None,
+    ) -> ResolvedValue:
+        return await self._resolver.resolve_setting(
+            name,
+            seed_scopes,
+            self._controller.get_setting,
+            follow_links=follow_links,
+            max_depth=max_depth,
+            default=default,
+        )
+
+    async def set_setting(
+        self,
+        scope_key: ScopeKey,
+        name: str,
+        value: Any,
+    ) -> ScopedSettingRecord:
+        return await self._controller.set_setting(scope_key, name, value)
+
+    async def delete_setting(self, scope_key: ScopeKey, name: str) -> bool:
+        return await self._controller.delete_setting(scope_key, name)
+
+    async def list_settings(self, scope_key: ScopeKey) -> list[ScopedSettingRecord]:
+        return await self._controller.list_settings(scope_key)
+
+    # --- Aliases (Resolve + Write/Delete) ---
+
+    async def resolve_alias(
+        self,
+        kind: str,
+        alias: str,
+        seed_scopes: Iterable[ScopeKey],
+        *,
+        follow_links: bool = True,
+        max_depth: Optional[int] = None,
+    ) -> Optional[tuple[ScopedAliasRecord, str, ScopeKey]]:
+        return await self._resolver.resolve_alias(
+            kind,
+            alias,
+            seed_scopes,
+            self._controller.get_alias,
+            follow_links=follow_links,
+            max_depth=max_depth,
+        )
+
+    async def set_alias(
+        self,
+        scope_key: ScopeKey,
+        kind: str,
+        alias: str,
+        *,
+        target_id: Optional[int] = None,
+        target_slug: Optional[str] = None,
+        metadata_json: Optional[str] = None,
+    ) -> ScopedAliasRecord:
+        return await self._controller.set_alias(
+            scope_key,
+            kind,
+            alias,
+            target_id=target_id,
+            target_slug=target_slug,
+            metadata_json=metadata_json,
+        )
+
+    async def delete_alias(self, scope_key: ScopeKey, kind: str, alias: str) -> bool:
+        return await self._controller.delete_alias(scope_key, kind, alias)
+
+    async def list_aliases(
+        self,
+        scope_key: ScopeKey,
+        *,
+        kind: Optional[str] = None,
+    ) -> list[ScopedAliasRecord]:
+        return await self._controller.list_aliases(scope_key, kind=kind)
+
+    # --- User Profiles ---
+
+    async def get_user_profile(
+        self, user_scope_key: ScopeKey
+    ) -> Optional[UserProfileRecord]:
+        return await self._controller.get_user_profile(user_scope_key)
+
+    async def find_users_by_inat_id(self, inat_user_id: int) -> list[UserProfileRecord]:
+        return await self._controller.find_users_by_inat_id(inat_user_id)
+
+    async def upsert_user_profile(
+        self,
+        user_scope_key: ScopeKey,
+        *,
+        inat_user_id: Optional[int] = None,
+        home_place_id: Optional[int] = None,
+        lang: Optional[str] = None,
+        known_all: Optional[bool] = None,
+    ) -> UserProfileRecord:
+        return await self._controller.upsert_user_profile(
+            user_scope_key,
+            inat_user_id=inat_user_id,
+            home_place_id=home_place_id,
+            lang=lang,
+            known_all=known_all,
+        )
+
+    async def delete_user_profile(self, user_scope_key: ScopeKey) -> bool:
+        return await self._controller.delete_user_profile(user_scope_key)
+
+    # --- Memberships ---
+
+    async def get_membership(
+        self,
+        scope_key: ScopeKey,
+        member_scope_key: ScopeKey,
+        *,
+        role: str = "member",
+    ) -> Optional[ScopeMembershipRecord]:
+        return await self._controller.get_membership(
+            scope_key,
+            member_scope_key,
+            role=role,
+        )
+
+    async def upsert_membership(
+        self,
+        scope_key: ScopeKey,
+        member_scope_key: ScopeKey,
+        *,
+        role: str = "member",
+        token: Optional[str] = None,
+        active: bool = True,
+    ) -> ScopeMembershipRecord:
+        return await self._controller.upsert_membership(
+            scope_key,
+            member_scope_key,
+            role=role,
+            token=token,
+            active=active,
+        )
+
+    async def remove_membership(
+        self,
+        scope_key: ScopeKey,
+        member_scope_key: ScopeKey,
+        *,
+        role: Optional[str] = None,
+    ) -> int:
+        return await self._controller.remove_membership(
+            scope_key,
+            member_scope_key,
+            role=role,
+        )
+
+    async def list_memberships(
+        self,
+        scope_key: ScopeKey,
+        *,
+        role: Optional[str] = None,
+        active_only: bool = False,
+    ) -> list[ScopeMembershipRecord]:
+        return await self._controller.list_memberships(
+            scope_key,
+            role=role,
+            active_only=active_only,
+        )
