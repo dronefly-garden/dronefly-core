@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_scope_id INTEGER NOT NULL UNIQUE REFERENCES scopes(id) ON DELETE CASCADE,
     inat_user_id INTEGER,
-    home_place_id INTEGER,
+    inat_place_id INTEGER,
     lang TEXT,
     known_all INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
@@ -164,7 +164,7 @@ class UserProfileRecord:
     id: int
     user_scope_id: int
     inat_user_id: Optional[int]
-    home_place_id: Optional[int]
+    inat_place_id: Optional[int]
     lang: Optional[str]
     known_all: bool
     updated_at: str

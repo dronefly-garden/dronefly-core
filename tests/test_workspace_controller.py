@@ -27,14 +27,14 @@ async def test_user_profile_crud_and_multi_user_same_inat_id(
     p1 = await controller.upsert_user_profile(
         u1,
         inat_user_id=42,
-        home_place_id=99,
+        inat_place_id=99,
         lang="en",
         known_all=True,
     )
     p2 = await controller.upsert_user_profile(u2, inat_user_id=42)
 
     assert p1.inat_user_id == 42
-    assert p1.home_place_id == 99
+    assert p1.inat_place_id == 99
     assert p1.lang == "en"
     assert p1.known_all is True
     assert not hasattr(p1, "inat_login")

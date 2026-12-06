@@ -224,7 +224,7 @@ class Commands:
         self,
         user_scope: ScopeKey,
         *,
-        home_place_id: Optional[int] = None,
+        inat_place_id: Optional[int] = None,
         lang: Optional[str] = None,
         known_all: Optional[bool] = None,
     ) -> UserSetResult:
@@ -235,7 +235,7 @@ class Commands:
 
         record = await self.workspace.upsert_user_profile(
             user_scope,
-            home_place_id=home_place_id,
+            inat_place_id=inat_place_id,
             lang=lang,
             known_all=known_all,
         )

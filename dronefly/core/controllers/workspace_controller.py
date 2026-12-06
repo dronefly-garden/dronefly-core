@@ -495,7 +495,7 @@ class WorkspaceController:
         user_scope_key: ScopeKey,
         *,
         inat_user_id: Optional[int] = None,
-        home_place_id: Optional[int] = None,
+        inat_place_id: Optional[int] = None,
         lang: Optional[str] = None,
         known_all: Optional[bool] = None,
     ) -> UserProfileRecord:
@@ -506,12 +506,12 @@ class WorkspaceController:
             self._conn.execute(
                 """
                 INSERT INTO user_profiles (
-                    user_scope_id, inat_user_id, home_place_id, lang, known_all, updated_at
+                    user_scope_id, inat_user_id, inat_place_id, lang, known_all, updated_at
                 )
                 VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (user_scope_id) DO UPDATE SET
                     inat_user_id = COALESCE(excluded.inat_user_id, user_profiles.inat_user_id),
-                    home_place_id = COALESCE(excluded.home_place_id, user_profiles.home_place_id),
+                    inat_place_id = COALESCE(excluded.inat_place_id, user_profiles.inat_place_id),
                     lang = COALESCE(excluded.lang, user_profiles.lang),
                     known_all = COALESCE(excluded.known_all, user_profiles.known_all),
                     updated_at = excluded.updated_at
@@ -519,7 +519,7 @@ class WorkspaceController:
                 (
                     scope.id,
                     inat_user_id,
-                    home_place_id,
+                    inat_place_id,
                     lang,
                     0 if known_all_int is None else known_all_int,
                     now,
@@ -540,7 +540,7 @@ class WorkspaceController:
         user_scope_key: ScopeKey,
         *,
         inat_user_id: Optional[int] = None,
-        home_place_id: Optional[int] = None,
+        inat_place_id: Optional[int] = None,
         lang: Optional[str] = None,
         known_all: Optional[bool] = None,
     ) -> UserProfileRecord:
@@ -548,7 +548,7 @@ class WorkspaceController:
             self._upsert_user_profile_sync,
             user_scope_key,
             inat_user_id=inat_user_id,
-            home_place_id=home_place_id,
+            inat_place_id=inat_place_id,
             lang=lang,
             known_all=known_all,
         )

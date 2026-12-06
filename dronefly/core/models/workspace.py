@@ -350,14 +350,14 @@ class LayeredWorkspace:
         user_scope_key: ScopeKey,
         *,
         inat_user_id: Optional[int] = None,
-        home_place_id: Optional[int] = None,
+        inat_place_id: Optional[int] = None,
         lang: Optional[str] = None,
         known_all: Optional[bool] = None,
     ) -> UserProfileRecord:
         return await self._controller.upsert_user_profile(
             user_scope_key,
             inat_user_id=inat_user_id,
-            home_place_id=home_place_id,
+            inat_place_id=inat_place_id,
             lang=lang,
             known_all=known_all,
         )
