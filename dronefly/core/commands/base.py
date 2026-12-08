@@ -21,7 +21,7 @@ from .exceptions import ArgumentError
 from ..clients.inat import iNatClient
 from ..models.stats import UserProfile
 from ..models import BaseFormatter, load_workspace, ListFormatter, Workspace
-from ..models.workspace_db import ScopeKey, UserProfileRecord
+from ..models.workspace import ScopeKey, UserProfileRecord
 from ..query import build_user_profile, match_user, parse_user_reference
 
 

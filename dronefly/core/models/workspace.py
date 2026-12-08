@@ -13,7 +13,7 @@ from ..controllers.scope_resolver import (
     ScopeResolver,
 )
 from ..controllers.workspace_controller import WorkspaceController
-from ..models.workspace_db import (
+from .workspace_records import (
     ScopeKey,
     ScopeLinkRecord,
     ScopeMembershipRecord,

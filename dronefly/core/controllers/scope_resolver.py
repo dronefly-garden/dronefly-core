@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 import attrs
 
-from dronefly.core.models.workspace_db import ScopeKey, ScopedAliasRecord
+from dronefly.core.models.workspace_records import ScopeKey, ScopedAliasRecord
 
 LinkProvider = Callable[[ScopeKey], Awaitable[Iterable[tuple[ScopeKey, int]]]]
 SettingLookup = Callable[[ScopeKey, str], Awaitable[tuple[bool, Any]]]
