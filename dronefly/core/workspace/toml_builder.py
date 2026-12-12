@@ -5,6 +5,8 @@ from pathlib import Path
 import tomllib
 from typing import Any
 
+import attrs
+
 from ..models.workspace import (
     ScopeKey,
     ScopeLinkRecord,
@@ -17,6 +19,7 @@ from ..models.workspace import (
 )
 
 NODE_META_KEYS = {"_created_at", "_updated_at", "_label"}
+RESERVED_SECTIONS = {"aliases", "user", "workspace", "defaults", "cli"}
 
 
 @dataclass
@@ -83,20 +86,27 @@ def _emit_alias_table(
     scope_path: ScopePath,
     kind: str,
     entries: dict[str, Any],
+    *,
+    source_file: str | None = None,
 ) -> None:
+    base_meta: dict[str, Any] = {"source_file": source_file} if source_file else {}
+
     for alias_name, target in entries.items():
         if isinstance(target, dict):
             target_id = target.get("id")
+            if isinstance(target_id, bool):
+                target_id = None
             target_slug = target.get("slug")
-            meta = {k: v for k, v in target.items() if k not in {"id", "slug"}}
-        elif isinstance(target, int):
+            entry_meta = {k: v for k, v in target.items() if k not in {"id", "slug"}}
+            meta = {**base_meta, **entry_meta}
+        elif isinstance(target, int) and not isinstance(target, bool):
             target_id = target
             target_slug = None
-            meta = {}
+            meta = dict(base_meta)
         else:
             target_id = None
             target_slug = str(target)
-            meta = {}
+            meta = dict(base_meta)
 
         bundle.aliases.append(
             ScopedAliasRecord(
@@ -111,13 +121,38 @@ def _emit_alias_table(
         )
 
 
+def _relative_source_path(target: Path, base_dir: Path) -> str:
+    """Return a POSIX-style relative path from base_dir to target using pathlib.Path."""
+    target_resolved = target.resolve()
+    base_resolved = base_dir.resolve()
+    if target_resolved.is_relative_to(base_resolved):
+        rel = target_resolved.relative_to(base_resolved)
+        return rel.as_posix()
+
+    target_parts = target_resolved.parts
+    base_parts = base_resolved.parts
+    common_len = 0
+    for a, b in zip(base_parts, target_parts):
+        if a == b:
+            common_len += 1
+        else:
+            break
+
+    up_steps = [".."] * (len(base_parts) - common_len)
+    down_steps = list(target_parts[common_len:])
+    return Path(*up_steps, *down_steps).as_posix() if (up_steps or down_steps) else "."
+
+
 def build_from_toml(
     toml_path: str | Path,
     *,
     _visited: set[Path] | None = None,
+    _root_dir: Path | None = None,
 ) -> WorkspaceBundle:
     """Parse a workspace TOML file (and relative includes) into a WorkspaceBundle."""
     resolved = Path(toml_path).resolve()
+    root_dir = (_root_dir if _root_dir is not None else resolved.parent).resolve()
+
     visited = _visited if _visited is not None else set()
     if resolved in visited:
         raise ValueError(f"Circular TOML include detected: {resolved}")
@@ -148,34 +183,38 @@ def build_from_toml(
             bundle, global_scope, global_path, g_settings, g_meta.get("_updated_at")
         )
 
-    for section_name in ("defaults", "cli"):
-        section = data.get(section_name)
-        if isinstance(section, dict):
-            s_meta, s_settings = _split_node_and_settings(section)
-            s_key: ScopeKey = (section_name, "default")
-            s_path: ScopePath = (section_name,)
-            bundle.scopes.append(
-                ScopeRecord(
-                    namespace=s_key[0],
-                    key=s_key[1],
-                    label=s_meta.get("_label") or section_name,
-                    path=s_path,
-                    parent_scope_key=global_scope,
-                    created_at=s_meta.get("_created_at"),
-                    updated_at=s_meta.get("_updated_at"),
-                    metadata=_extra_metadata(s_meta),
+    is_root = len(visited) == 1
+    if is_root:
+        for section_name in ("defaults", "cli"):
+            section = data.get(section_name)
+            if isinstance(section, dict):
+                s_meta, s_settings = _split_node_and_settings(section)
+                s_key: ScopeKey = (section_name, "default")
+                s_path: ScopePath = (section_name,)
+                bundle.scopes.append(
+                    ScopeRecord(
+                        namespace=s_key[0],
+                        key=s_key[1],
+                        label=s_meta.get("_label") or section_name,
+                        path=s_path,
+                        parent_scope_key=global_scope,
+                        created_at=s_meta.get("_created_at"),
+                        updated_at=s_meta.get("_updated_at"),
+                        metadata=_extra_metadata(s_meta),
+                    )
                 )
-            )
-            bundle.links.append(
-                ScopeLinkRecord(
-                    source_scope_key=global_scope,
-                    target_scope_key=s_key,
-                    source_path=global_path,
-                    target_path=s_path,
-                    relation="inherits",
+                bundle.links.append(
+                    ScopeLinkRecord(
+                        source_scope_key=global_scope,
+                        target_scope_key=s_key,
+                        source_path=global_path,
+                        target_path=s_path,
+                        relation="inherits",
+                    )
                 )
-            )
-            _emit_settings(bundle, s_key, s_path, s_settings, s_meta.get("_updated_at"))
+                _emit_settings(
+                    bundle, s_key, s_path, s_settings, s_meta.get("_updated_at")
+                )
 
     # 2. Top-level [aliases.<kind>] or [aliases] file includes
     aliases_section = data.get("aliases")
@@ -185,8 +224,18 @@ def build_from_toml(
                 _emit_alias_table(bundle, global_scope, global_path, key, val)
             elif isinstance(val, str):
                 inc_path = (resolved.parent / val).resolve()
-                inc_bundle = build_from_toml(inc_path, _visited=visited)
-                bundle.extend(inc_bundle)
+                source_rel = _relative_source_path(inc_path, root_dir)
+                bundle.aliases.extend(
+                    _collect_included_aliases(
+                        inc_path,
+                        kind=key,
+                        scope_key=global_scope,
+                        scope_path=global_path,
+                        source_file=source_rel,
+                        visited=visited,
+                        root_dir=root_dir,
+                    )
+                )
 
     # 3. [user.<id>] sections
     users_section = data.get("user")
@@ -229,19 +278,20 @@ def build_from_toml(
     if isinstance(workspace_section, dict):
         for ws_key_raw, ws_val in workspace_section.items():
             if isinstance(ws_val, str):
-                # Included workspace file: "<workspace_id>" = "./path/to/file.toml"
                 inc_path = (resolved.parent / ws_val).resolve()
-                inc_bundle = build_from_toml(inc_path, _visited=visited)
+                source_rel = _relative_source_path(inc_path, root_dir)
+                inc_bundle = build_from_toml(
+                    inc_path,
+                    _visited=visited,
+                    _root_dir=root_dir,
+                )
                 ws_scope: ScopeKey = ("workspace", str(ws_key_raw))
                 ws_path: ScopePath = ("workspace", str(ws_key_raw))
-                bundle.scopes.append(
-                    ScopeRecord(
-                        namespace="workspace",
-                        key=str(ws_key_raw),
-                        path=ws_path,
-                        parent_scope_key=global_scope,
-                        metadata={"source_file": str(inc_path)},
-                    )
+                rebound = _rebind_workspace_include(
+                    inc_bundle,
+                    ws_scope=ws_scope,
+                    ws_path=ws_path,
+                    source_file=source_rel,
                 )
                 bundle.links.append(
                     ScopeLinkRecord(
@@ -252,7 +302,7 @@ def build_from_toml(
                         relation="includes",
                     )
                 )
-                bundle.extend(inc_bundle)
+                bundle.extend(rebound)
             elif isinstance(ws_val, dict):
                 # Inline [workspace.<id>] section
                 ws_id = str(ws_key_raw)
@@ -290,10 +340,16 @@ def build_from_toml(
                 )
 
                 if isinstance(ws_aliases_cfg, dict):
+                    ws_source_rel = _relative_source_path(resolved, root_dir)
                     for kind_name, entries in ws_aliases_cfg.items():
                         if isinstance(entries, dict):
                             _emit_alias_table(
-                                bundle, ws_scope, ws_path, kind_name, entries
+                                bundle,
+                                ws_scope,
+                                ws_path,
+                                kind_name,
+                                entries,
+                                source_file=ws_source_rel,
                             )
 
                 if isinstance(events_cfg, dict):
@@ -362,3 +418,156 @@ def build_from_toml(
                         )
 
     return bundle
+
+
+def _rebind_workspace_include(
+    inc_bundle: WorkspaceBundle,
+    *,
+    ws_scope: ScopeKey,
+    ws_path: ScopePath,
+    source_file: str,
+) -> WorkspaceBundle:
+    """Rebind global-scoped items from an included workspace file onto ws_scope."""
+    global_scope: ScopeKey = ("workspace", "global")
+    global_path: ScopePath = ("workspace", "global")
+
+    rebound = WorkspaceBundle()
+    inc_global_meta: dict[str, Any] = {"source_file": source_file}
+    inc_global_label: str | None = None
+    inc_global_created: str | None = None
+    inc_global_updated: str | None = None
+
+    for sc in inc_bundle.scopes:
+        if (sc.namespace, sc.key) == global_scope:
+            if sc.label is not None:
+                inc_global_label = sc.label
+            if sc.created_at is not None:
+                inc_global_created = sc.created_at
+            if sc.updated_at is not None:
+                inc_global_updated = sc.updated_at
+            inc_global_meta.update(sc.metadata)
+            continue
+
+        parent = (
+            ws_scope if sc.parent_scope_key == global_scope else sc.parent_scope_key
+        )
+        path = (
+            ws_path + sc.path[len(global_path) :]
+            if sc.path[: len(global_path)] == global_path
+            else sc.path
+        )
+        rebound.scopes.append(attrs.evolve(sc, parent_scope_key=parent, path=path))
+
+    rebound.scopes.append(
+        ScopeRecord(
+            namespace=ws_scope[0],
+            key=ws_scope[1],
+            label=inc_global_label,
+            path=ws_path,
+            parent_scope_key=("workspace", "global"),
+            created_at=inc_global_created,
+            updated_at=inc_global_updated,
+            metadata=inc_global_meta,
+        )
+    )
+
+    for link in inc_bundle.links:
+        src_key = (
+            ws_scope if link.source_scope_key == global_scope else link.source_scope_key
+        )
+        tgt_key = (
+            ws_scope if link.target_scope_key == global_scope else link.target_scope_key
+        )
+        src_path = ws_path if link.source_path == global_path else link.source_path
+        tgt_path = ws_path if link.target_path == global_path else link.target_path
+        rebound.links.append(
+            attrs.evolve(
+                link,
+                source_scope_key=src_key,
+                target_scope_key=tgt_key,
+                source_path=src_path,
+                target_path=tgt_path,
+            )
+        )
+
+    for setting in inc_bundle.settings:
+        if setting.scope_key == global_scope:
+            rebound.settings.append(
+                attrs.evolve(setting, scope_key=ws_scope, scope_path=ws_path)
+            )
+        else:
+            rebound.settings.append(setting)
+
+    for alias in inc_bundle.aliases:
+        meta = {"source_file": source_file, **alias.metadata}
+        if alias.scope_key == global_scope:
+            rebound.aliases.append(
+                attrs.evolve(
+                    alias,
+                    scope_key=ws_scope,
+                    scope_path=ws_path,
+                    metadata=meta,
+                )
+            )
+        else:
+            rebound.aliases.append(attrs.evolve(alias, metadata=meta))
+
+    rebound.profiles.extend(inc_bundle.profiles)
+    rebound.memberships.extend(inc_bundle.memberships)
+    return rebound
+
+
+def _collect_included_aliases(
+    inc_path: Path,
+    *,
+    kind: str,
+    scope_key: ScopeKey,
+    scope_path: ScopePath,
+    source_file: str,
+    visited: set[Path],
+    root_dir: Path,
+) -> list[ScopedAliasRecord]:
+    inc_bundle = build_from_toml(inc_path, _visited=visited, _root_dir=root_dir)
+    matching = [al for al in inc_bundle.aliases if al.kind == kind]
+    if matching:
+        return [
+            attrs.evolve(
+                al,
+                scope_key=scope_key,
+                scope_path=scope_path,
+                kind=kind,
+                metadata={"source_file": source_file, **al.metadata},
+            )
+            for al in matching
+        ]
+
+    inc_data = tomllib.loads(inc_path.read_text(encoding="utf-8"))
+    temp = WorkspaceBundle()
+
+    if isinstance(inc_data.get(kind), dict):
+        _emit_alias_table(
+            temp,
+            scope_key,
+            scope_path,
+            kind,
+            inc_data[kind],
+            source_file=source_file,
+        )
+        return temp.aliases
+
+    loose_entries = {
+        k: v
+        for k, v in inc_data.items()
+        if isinstance(v, dict) and k not in RESERVED_SECTIONS
+    }
+    if loose_entries:
+        _emit_alias_table(
+            temp,
+            scope_key,
+            scope_path,
+            kind,
+            loose_entries,
+            source_file=source_file,
+        )
+
+    return temp.aliases

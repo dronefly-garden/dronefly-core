@@ -142,7 +142,7 @@ def test_build_from_toml_and_seed_sqlite(tmp_path: Path) -> None:
         default_locale = "en-CA"
 
         [aliases]
-        places = "./places/canada.toml"
+        place = "./places/canada.toml"
 
         [user.1001]
         _label = "benarmstrong"
@@ -186,7 +186,10 @@ def test_build_from_toml_and_seed_sqlite(tmp_path: Path) -> None:
     assert "ns" in place_aliases
     assert place_aliases["ns"].target_id == 6789
     assert place_aliases["ns"].target_slug == "nova-scotia-ca"
-    assert place_aliases["ns"].metadata == {"region": "atlantic"}
+    assert place_aliases["ns"].metadata == {
+        "source_file": "places/canada.toml",
+        "region": "atlantic",
+    }
 
     # Verify user profile and extra user setting separation
     assert len(bundle.profiles) == 1
@@ -213,5 +216,8 @@ def test_build_from_toml_and_seed_sqlite(tmp_path: Path) -> None:
         """).fetchone()
     assert row is not None
     assert row["target_id"] == 6789
-    assert json.loads(row["metadata_json"]) == {"region": "atlantic"}
+    assert json.loads(row["metadata_json"]) == {
+        "source_file": "places/canada.toml",
+        "region": "atlantic",
+    }
     conn.close()
