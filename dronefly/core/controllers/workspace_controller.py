@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 import sqlite3
 from typing import Any, Optional
+
 
 from dronefly.core.models.workspace import (
     ScopeKey,
@@ -17,8 +19,15 @@ from dronefly.core.models.workspace import (
 from dronefly.core.workspace.db import (
     connect_sqlite,
     initialize_schema,
+    upsert_alias,
+    upsert_membership,
+    upsert_scope,
+    upsert_scope_link,
+    upsert_setting,
+    upsert_user_profile,
     utcnow_iso,
 )
+from dronefly.core.workspace.toml_builder import build_from_toml
 
 
 class WorkspaceController:
@@ -845,6 +854,39 @@ class WorkspaceController:
             role=role,
             active_only=active_only,
         )
+
+    # --- Workspace Bundles ---
+
+    def _apply_bundle_sync(self, bundle: Any) -> None:
+        """Apply a WorkspaceBundle to SQLite using dronefly.core.workspace.db upserts."""
+        with self._conn:
+            for scope in bundle.scopes:
+                upsert_scope(self._conn, scope)
+
+            for link in bundle.links:
+                upsert_scope_link(self._conn, link)
+
+            for setting in bundle.settings:
+                upsert_setting(self._conn, setting)
+
+            for alias in bundle.aliases:
+                upsert_alias(self._conn, alias)
+
+            for profile in bundle.profiles:
+                upsert_user_profile(self._conn, profile)
+
+            for membership in getattr(bundle, "memberships", ()):
+                upsert_membership(self._conn, membership)
+
+    async def apply_bundle(self, bundle: Any) -> None:
+        """Persist a WorkspaceBundle into SQLite asynchronously."""
+        await self._run(self._apply_bundle_sync, bundle)
+
+    async def load_toml(self, toml_path: str | Path) -> Any:
+        """Build a WorkspaceBundle from a TOML file and apply it to SQLite."""
+        bundle = await asyncio.to_thread(build_from_toml, toml_path)
+        await self.apply_bundle(bundle)
+        return bundle
 
 
 def _row_to_scope(row: sqlite3.Row) -> ScopeRecord:
