@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from .workspace_records import (
+from ..models.workspace import (
     ScopeKey,
     ScopeLinkRecord,
     ScopeMembershipRecord,

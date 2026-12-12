@@ -5,7 +5,7 @@ import json
 import sqlite3
 from typing import Any, Optional
 
-from dronefly.core.models.workspace_records import (
+from dronefly.core.models.workspace import (
     ScopeKey,
     ScopeLinkRecord,
     ScopeMembershipRecord,
@@ -14,7 +14,7 @@ from dronefly.core.models.workspace_records import (
     ScopedSettingRecord,
     UserProfileRecord,
 )
-from dronefly.core.models.workspace_db import (
+from dronefly.core.workspace.db import (
     connect_sqlite,
     initialize_schema,
     utcnow_iso,

@@ -5,7 +5,7 @@ from pathlib import Path
 import tomllib
 from typing import Any
 
-from ..models.workspace_records import (
+from ..models.workspace import (
     ScopeKey,
     ScopeLinkRecord,
     ScopeMembershipRecord,

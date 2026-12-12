@@ -5,7 +5,7 @@ import pytest
 
 from dronefly.core.controllers.scope_resolver import ReadOnlyTomlOverlay, ScopeResolver
 from dronefly.core.controllers.workspace_controller import WorkspaceController
-from dronefly.core.models.workspace_db import connect_sqlite, initialize_schema
+from dronefly.core.workspace.db import connect_sqlite, initialize_schema
 
 
 @pytest.mark.asyncio

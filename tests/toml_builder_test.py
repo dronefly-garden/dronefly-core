@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from dronefly.core.models.workspace_db import connect_sqlite, initialize_schema
+from dronefly.core.workspace.db import connect_sqlite, initialize_schema
 from dronefly.core.workspace.toml_builder import build_from_toml, event_scope_key
 
 
