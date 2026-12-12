@@ -313,7 +313,7 @@ class LayeredWorkspace:
         *,
         target_id: Optional[int] = None,
         target_slug: Optional[str] = None,
-        metadata_json: Optional[str] = None,
+        metadata: Optional[dict[str, Any]] = None,
     ) -> ScopedAliasRecord:
         return await self._controller.set_alias(
             scope_key,
@@ -321,7 +321,7 @@ class LayeredWorkspace:
             alias,
             target_id=target_id,
             target_slug=target_slug,
-            metadata_json=metadata_json,
+            metadata=metadata,
         )
 
     async def delete_alias(self, scope_key: ScopeKey, kind: str, alias: str) -> bool:

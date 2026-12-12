@@ -51,7 +51,7 @@ class WorkspaceController:
             "SELECT * FROM scopes WHERE namespace = ? AND key = ?",
             (ns, key),
         ).fetchone()
-        return ScopeRecord(**dict(row)) if row else None
+        return _row_to_scope(row)
 
     async def get_scope(self, scope_key: ScopeKey) -> Optional[ScopeRecord]:
         return await self._run(self._get_scope_sync, scope_key)
@@ -80,7 +80,7 @@ class WorkspaceController:
             ).fetchone()
         if row is None:
             raise RuntimeError("scope row missing after upsert")
-        return ScopeRecord(**dict(row))
+        return _row_to_scope(row)
 
     async def get_or_create_scope(
         self,
@@ -121,7 +121,7 @@ class WorkspaceController:
             ).fetchone()
         if row is None:
             raise RuntimeError("scope_link row missing after upsert")
-        return ScopeLinkRecord(**dict(row))
+        return _row_to_scope_link(row)
 
     async def link_scopes(
         self,
@@ -230,7 +230,7 @@ class WorkspaceController:
             """,
             (source_key[0], source_key[1]),
         ).fetchall()
-        return [ScopeLinkRecord(**dict(r)) for r in rows]
+        return [_row_to_scope_link(r) for r in rows]
 
     async def list_links(self, source_key: ScopeKey) -> list[ScopeLinkRecord]:
         """List outgoing link records for a source scope."""
@@ -281,7 +281,7 @@ class WorkspaceController:
             ).fetchone()
         if row is None:
             raise RuntimeError("scoped_setting row missing after upsert")
-        return ScopedSettingRecord(**dict(row))
+        return _row_to_setting(row)
 
     async def set_setting(
         self,
@@ -320,7 +320,7 @@ class WorkspaceController:
             """,
             (scope_key[0], scope_key[1]),
         ).fetchall()
-        return [ScopedSettingRecord(**dict(r)) for r in rows]
+        return [_row_to_setting(r) for r in rows]
 
     async def list_settings(self, scope_key: ScopeKey) -> list[ScopedSettingRecord]:
         """List all SQLite setting records for a scope."""
@@ -343,7 +343,7 @@ class WorkspaceController:
             """,
             (scope_key[0], scope_key[1], kind, alias),
         ).fetchone()
-        return ScopedAliasRecord(**dict(row)) if row else None
+        return _row_to_alias(row) if row else None
 
     async def get_alias(
         self,
@@ -361,8 +361,10 @@ class WorkspaceController:
         *,
         target_id: Optional[int] = None,
         target_slug: Optional[str] = None,
-        metadata_json: Optional[str] = None,
+        metadata: Optional[dict[str, Any]] = None,
     ) -> ScopedAliasRecord:
+        metadata_json = json.dumps(metadata) if metadata else None
+
         with self._conn:
             scope = self._get_or_create_scope_sync(scope_key)
             self._conn.execute(
@@ -387,7 +389,8 @@ class WorkspaceController:
             ).fetchone()
         if row is None:
             raise RuntimeError("scoped_alias row missing after upsert")
-        return ScopedAliasRecord(**dict(row))
+
+        return _row_to_alias(row)
 
     async def set_alias(
         self,
@@ -397,7 +400,7 @@ class WorkspaceController:
         *,
         target_id: Optional[int] = None,
         target_slug: Optional[str] = None,
-        metadata_json: Optional[str] = None,
+        metadata: Optional[dict[str, Any]] = None,
     ) -> ScopedAliasRecord:
         return await self._run(
             self._set_alias_sync,
@@ -406,7 +409,7 @@ class WorkspaceController:
             alias,
             target_id=target_id,
             target_slug=target_slug,
-            metadata_json=metadata_json,
+            metadata=metadata,
         )
 
     def _delete_alias_sync(self, scope_key: ScopeKey, kind: str, alias: str) -> bool:
@@ -456,7 +459,7 @@ class WorkspaceController:
                 """,
                 (scope_key[0], scope_key[1], kind),
             ).fetchall()
-        return [ScopedAliasRecord(**dict(r)) for r in rows]
+        return [_row_to_alias(r) for r in rows]
 
     async def list_aliases(
         self,
@@ -842,3 +845,54 @@ class WorkspaceController:
             role=role,
             active_only=active_only,
         )
+
+
+def _row_to_scope(row: sqlite3.Row) -> ScopeRecord:
+    raw_meta = row["metadata_json"] if "metadata_json" in row.keys() else None
+    metadata = json.loads(raw_meta) if raw_meta else {}
+    return ScopeRecord(
+        id=row["id"],
+        namespace=row["namespace"],
+        key=row["key"],
+        label=row["label"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"] if "updated_at" in row.keys() else None,
+        metadata=metadata,
+    )
+
+
+def _row_to_scope_link(row: sqlite3.Row) -> ScopeLinkRecord:
+    raw_meta = row["metadata_json"] if "metadata_json" in row.keys() else None
+    metadata = json.loads(raw_meta) if raw_meta else {}
+    return ScopeLinkRecord(
+        id=row["id"],
+        source_scope_id=row["source_scope_id"],
+        target_scope_id=row["target_scope_id"],
+        relation=row["relation"],
+        priority=row["priority"],
+        metadata=metadata,
+    )
+
+
+def _row_to_setting(row: sqlite3.Row) -> ScopedSettingRecord:
+    return ScopedSettingRecord(
+        id=row["id"],
+        scope_id=row["scope_id"],
+        name=row["name"],
+        value=json.loads(row["value_json"]),
+        updated_at=row["updated_at"],
+    )
+
+
+def _row_to_alias(row: sqlite3.Row) -> ScopedAliasRecord:
+    raw_meta = row["metadata_json"] if "metadata_json" in row.keys() else None
+    metadata = json.loads(raw_meta) if raw_meta else {}
+    return ScopedAliasRecord(
+        id=row["id"],
+        scope_id=row["scope_id"],
+        kind=row["kind"],
+        alias=row["alias"],
+        target_id=row["target_id"],
+        target_slug=row["target_slug"],
+        metadata=metadata,
+    )

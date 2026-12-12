@@ -2,8 +2,19 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
+import json
 from pathlib import Path
 import sqlite3
+
+from .workspace_records import (
+    ScopeKey,
+    ScopeLinkRecord,
+    ScopeMembershipRecord,
+    ScopeRecord,
+    ScopedAliasRecord,
+    ScopedSettingRecord,
+    UserProfileRecord,
+)
 
 SCHEMA_VERSION = 5
 
@@ -11,6 +22,21 @@ SCHEMA_VERSION = 5
 def utcnow_iso() -> str:
     """Return current UTC timestamp in ISO-8601 format."""
     return datetime.now(timezone.utc).isoformat()
+
+
+def _resolve_timestamp(value: str | None, fallback: str | None = None) -> str | None:
+    if value is not None:
+        return value
+    return fallback
+
+
+def _effective_now(timestamp: str | None) -> str:
+    return timestamp if timestamp is not None else utcnow_iso()
+
+
+def server_event_scope_key(server_id: str | int, event_id: str | int) -> ScopeKey:
+    """Build a ScopeKey for a Discord server event unique to that server."""
+    return ("event", f"{server_id}:{event_id}")
 
 
 class AliasKind(str, Enum):
@@ -44,7 +70,9 @@ CREATE TABLE IF NOT EXISTS scopes (
     namespace TEXT NOT NULL,
     key TEXT NOT NULL,
     label TEXT,
-    created_at TEXT NOT NULL,
+    metadata_json TEXT,
+    created_at TEXT,
+    updated_at TEXT,
     UNIQUE (namespace, key)
 );
 
@@ -54,6 +82,7 @@ CREATE TABLE IF NOT EXISTS scope_links (
     target_scope_id INTEGER NOT NULL REFERENCES scopes(id) ON DELETE CASCADE,
     relation TEXT NOT NULL DEFAULT 'inherits',
     priority INTEGER NOT NULL DEFAULT 0,
+    metadata_json TEXT,
     UNIQUE (source_scope_id, target_scope_id, relation)
 );
 
@@ -62,7 +91,7 @@ CREATE TABLE IF NOT EXISTS scoped_settings (
     scope_id INTEGER NOT NULL REFERENCES scopes(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     value_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
+    updated_at TEXT,
     UNIQUE (scope_id, name)
 );
 
@@ -84,7 +113,8 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     inat_place_id INTEGER,
     lang TEXT,
     known_all INTEGER NOT NULL DEFAULT 0,
-    updated_at TEXT NOT NULL
+    created_at TEXT,
+    updated_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS scope_memberships (
@@ -94,7 +124,8 @@ CREATE TABLE IF NOT EXISTS scope_memberships (
     role TEXT NOT NULL DEFAULT 'member',
     token TEXT,
     active INTEGER NOT NULL DEFAULT 1,
-    updated_at TEXT NOT NULL,
+    created_at TEXT,
+    updated_at TEXT,
     UNIQUE (scope_id, member_scope_id, role)
 );
 
@@ -151,3 +182,426 @@ def initialize_schema(conn: sqlite3.Connection) -> int:
             )
             return SCHEMA_VERSION
         return int(row["schema_version"])
+
+
+def get_scope_id(conn: sqlite3.Connection, scope_key: ScopeKey) -> int | None:
+    """Look up the scopes.id for a (namespace, key) tuple."""
+    namespace, key = scope_key
+    row = conn.execute(
+        "SELECT id FROM scopes WHERE namespace = ? AND key = ?",
+        (namespace, key),
+    ).fetchone()
+    return int(row["id"]) if row is not None else None
+
+
+def _require_scope_id(
+    conn: sqlite3.Connection,
+    scope_id: int | None,
+    scope_key: ScopeKey | None,
+    *,
+    label: str = "scope",
+) -> int:
+    if scope_id is not None:
+        return scope_id
+    if scope_key is not None:
+        resolved = get_scope_id(conn, scope_key)
+        if resolved is not None:
+            return resolved
+        raise KeyError(f"Unknown {label} scope_key: {scope_key!r}")
+    raise ValueError(f"Missing {label} scope_id and scope_key")
+
+
+def upsert_scope(
+    conn: sqlite3.Connection,
+    record: ScopeRecord,
+    *,
+    timestamp: str | None = None,
+) -> ScopeRecord:
+    """Insert or update a ScopeRecord and return a record hydrated with DB id."""
+    now = _effective_now(timestamp)
+    existing = conn.execute(
+        "SELECT id, created_at FROM scopes WHERE namespace = ? AND key = ?",
+        (record.namespace, record.key),
+    ).fetchone()
+
+    created_at = _resolve_timestamp(
+        record.created_at,
+        existing["created_at"] if existing is not None else now,
+    )
+    updated_at = _resolve_timestamp(record.updated_at, now)
+    meta_json = json.dumps(record.metadata) if record.metadata else None
+
+    with conn:
+        if existing is None:
+            cur = conn.execute(
+                """
+                INSERT INTO scopes (namespace, key, label, metadata_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.namespace,
+                    record.key,
+                    record.label,
+                    meta_json,
+                    created_at,
+                    updated_at,
+                ),
+            )
+            row_id = int(cur.lastrowid)
+        else:
+            row_id = int(existing["id"])
+            conn.execute(
+                """
+                UPDATE scopes
+                   SET label = ?,
+                       metadata_json = ?,
+                       created_at = ?,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (record.label, meta_json, created_at, updated_at, row_id),
+            )
+
+    return ScopeRecord(
+        id=row_id,
+        namespace=record.namespace,
+        key=record.key,
+        label=record.label,
+        path=record.path,
+        parent_scope_key=record.parent_scope_key,
+        created_at=created_at,
+        updated_at=updated_at,
+        metadata=dict(record.metadata),
+    )
+
+
+def upsert_scope_link(
+    conn: sqlite3.Connection,
+    record: ScopeLinkRecord,
+) -> ScopeLinkRecord:
+    """Insert or update a ScopeLinkRecord using IDs or ScopeKeys."""
+    source_id = _require_scope_id(
+        conn, record.source_scope_id, record.source_scope_key, label="source"
+    )
+    target_id = _require_scope_id(
+        conn, record.target_scope_id, record.target_scope_key, label="target"
+    )
+    meta_json = json.dumps(record.metadata) if record.metadata else None
+
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO scope_links (
+                source_scope_id, target_scope_id, relation, priority, metadata_json
+            )
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (source_scope_id, target_scope_id, relation)
+            DO UPDATE SET
+                priority = excluded.priority,
+                metadata_json = excluded.metadata_json
+            """,
+            (source_id, target_id, record.relation, record.priority, meta_json),
+        )
+        row = conn.execute(
+            """
+            SELECT id FROM scope_links
+             WHERE source_scope_id = ? AND target_scope_id = ? AND relation = ?
+            """,
+            (source_id, target_id, record.relation),
+        ).fetchone()
+
+    return ScopeLinkRecord(
+        id=int(row["id"]) if row is not None else record.id,
+        source_scope_id=source_id,
+        target_scope_id=target_id,
+        source_scope_key=record.source_scope_key,
+        target_scope_key=record.target_scope_key,
+        source_path=record.source_path,
+        target_path=record.target_path,
+        relation=record.relation,
+        priority=record.priority,
+        metadata=dict(record.metadata),
+    )
+
+
+def upsert_setting(
+    conn: sqlite3.Connection,
+    record: ScopedSettingRecord,
+    *,
+    timestamp: str | None = None,
+) -> ScopedSettingRecord:
+    """Insert or update a ScopedSettingRecord, serializing value to JSON."""
+    scope_id = _require_scope_id(conn, record.scope_id, record.scope_key)
+    updated_at = _resolve_timestamp(record.updated_at, _effective_now(timestamp))
+    value_json = json.dumps(record.value)
+
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO scoped_settings (scope_id, name, value_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (scope_id, name)
+            DO UPDATE SET
+                value_json = excluded.value_json,
+                updated_at = excluded.updated_at
+            """,
+            (scope_id, record.name, value_json, updated_at),
+        )
+        row = conn.execute(
+            "SELECT id FROM scoped_settings WHERE scope_id = ? AND name = ?",
+            (scope_id, record.name),
+        ).fetchone()
+
+    return ScopedSettingRecord(
+        id=int(row["id"]) if row is not None else record.id,
+        scope_id=scope_id,
+        scope_key=record.scope_key,
+        scope_path=record.scope_path,
+        name=record.name,
+        value=record.value,
+        updated_at=updated_at,
+    )
+
+
+def upsert_alias(
+    conn: sqlite3.Connection,
+    record: ScopedAliasRecord,
+) -> ScopedAliasRecord:
+    """Insert or update a ScopedAliasRecord, serializing metadata to JSON."""
+    scope_id = _require_scope_id(conn, record.scope_id, record.scope_key)
+    meta_json = json.dumps(record.metadata) if record.metadata else None
+
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO scoped_aliases (
+                scope_id, kind, alias, target_id, target_slug, metadata_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (scope_id, kind, alias)
+            DO UPDATE SET
+                target_id = excluded.target_id,
+                target_slug = excluded.target_slug,
+                metadata_json = excluded.metadata_json
+            """,
+            (
+                scope_id,
+                record.kind,
+                record.alias,
+                record.target_id,
+                record.target_slug,
+                meta_json,
+            ),
+        )
+        row = conn.execute(
+            """
+            SELECT id FROM scoped_aliases
+             WHERE scope_id = ? AND kind = ? AND alias = ?
+            """,
+            (scope_id, record.kind, record.alias),
+        ).fetchone()
+
+    return ScopedAliasRecord(
+        id=int(row["id"]) if row is not None else record.id,
+        scope_id=scope_id,
+        scope_key=record.scope_key,
+        scope_path=record.scope_path,
+        kind=record.kind,
+        alias=record.alias,
+        target_id=record.target_id,
+        target_slug=record.target_slug,
+        metadata=dict(record.metadata),
+    )
+
+
+def upsert_user_profile(
+    conn: sqlite3.Connection,
+    record: UserProfileRecord,
+    *,
+    timestamp: str | None = None,
+) -> UserProfileRecord:
+    """Insert or update a UserProfileRecord tied to a user scope."""
+    now = _effective_now(timestamp)
+    user_scope_id = _require_scope_id(
+        conn, record.user_scope_id, record.user_scope_key, label="user"
+    )
+    existing = conn.execute(
+        "SELECT id, created_at FROM user_profiles WHERE user_scope_id = ?",
+        (user_scope_id,),
+    ).fetchone()
+
+    created_at = _resolve_timestamp(
+        record.created_at,
+        existing["created_at"] if existing is not None else now,
+    )
+    updated_at = _resolve_timestamp(record.updated_at, now)
+
+    with conn:
+        if existing is None:
+            cur = conn.execute(
+                """
+                INSERT INTO user_profiles (
+                    user_scope_id, inat_user_id, inat_place_id, lang, known_all,
+                    created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_scope_id,
+                    record.inat_user_id,
+                    record.inat_place_id,
+                    record.lang,
+                    int(bool(record.known_all)),
+                    created_at,
+                    updated_at,
+                ),
+            )
+            row_id = int(cur.lastrowid)
+        else:
+            row_id = int(existing["id"])
+            conn.execute(
+                """
+                UPDATE user_profiles
+                   SET inat_user_id = ?,
+                       inat_place_id = ?,
+                       lang = ?,
+                       known_all = ?,
+                       created_at = ?,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (
+                    record.inat_user_id,
+                    record.inat_place_id,
+                    record.lang,
+                    int(bool(record.known_all)),
+                    created_at,
+                    updated_at,
+                    row_id,
+                ),
+            )
+
+    return UserProfileRecord(
+        id=row_id,
+        user_key=record.user_key,
+        user_scope_id=user_scope_id,
+        user_scope_key=record.user_scope_key,
+        inat_user_id=record.inat_user_id,
+        inat_place_id=record.inat_place_id,
+        lang=record.lang,
+        known_all=bool(record.known_all),
+        created_at=created_at,
+        updated_at=updated_at,
+        metadata=dict(record.metadata),
+    )
+
+
+def upsert_membership(
+    conn: sqlite3.Connection,
+    record: ScopeMembershipRecord,
+    *,
+    timestamp: str | None = None,
+) -> ScopeMembershipRecord:
+    """Insert or update a ScopeMembershipRecord between a scope and a member scope."""
+    now = _effective_now(timestamp)
+    scope_id = _require_scope_id(conn, record.scope_id, record.scope_key)
+    member_scope_id = _require_scope_id(
+        conn, record.member_scope_id, record.member_scope_key, label="member"
+    )
+    existing = conn.execute(
+        """
+        SELECT id, created_at FROM scope_memberships
+         WHERE scope_id = ? AND member_scope_id = ? AND role = ?
+        """,
+        (scope_id, member_scope_id, record.role),
+    ).fetchone()
+
+    created_at = _resolve_timestamp(
+        record.created_at,
+        existing["created_at"] if existing is not None else now,
+    )
+    updated_at = _resolve_timestamp(record.updated_at, now)
+
+    with conn:
+        if existing is None:
+            cur = conn.execute(
+                """
+                INSERT INTO scope_memberships (
+                    scope_id, member_scope_id, role, token, active,
+                    created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    scope_id,
+                    member_scope_id,
+                    record.role,
+                    record.token,
+                    int(bool(record.active)),
+                    created_at,
+                    updated_at,
+                ),
+            )
+            row_id = int(cur.lastrowid)
+        else:
+            row_id = int(existing["id"])
+            conn.execute(
+                """
+                UPDATE scope_memberships
+                   SET token = ?,
+                       active = ?,
+                       created_at = ?,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (
+                    record.token,
+                    int(bool(record.active)),
+                    created_at,
+                    updated_at,
+                    row_id,
+                ),
+            )
+
+    return ScopeMembershipRecord(
+        id=row_id,
+        scope_id=scope_id,
+        member_scope_id=member_scope_id,
+        scope_key=record.scope_key,
+        member_scope_key=record.member_scope_key,
+        role=record.role,
+        token=record.token,
+        active=bool(record.active),
+        created_at=created_at,
+        updated_at=updated_at,
+        metadata=dict(record.metadata),
+    )
+
+
+def get_setting(
+    conn: sqlite3.Connection,
+    scope_key: ScopeKey,
+    name: str,
+) -> ScopedSettingRecord | None:
+    """Fetch a setting for a ScopeKey and deserialize value_json into value."""
+    scope_id = get_scope_id(conn, scope_key)
+    if scope_id is None:
+        return None
+    row = conn.execute(
+        """
+        SELECT id, scope_id, name, value_json, updated_at
+          FROM scoped_settings
+         WHERE scope_id = ? AND name = ?
+        """,
+        (scope_id, name),
+    ).fetchone()
+    if row is None:
+        return None
+    return ScopedSettingRecord(
+        id=int(row["id"]),
+        scope_id=int(row["scope_id"]),
+        scope_key=scope_key,
+        name=str(row["name"]),
+        value=json.loads(row["value_json"]),
+        updated_at=row["updated_at"],
+    )

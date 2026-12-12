@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable
+import json
 from pathlib import Path
 import tomllib
 from typing import Any, Optional
@@ -73,6 +74,13 @@ class ReadOnlyTomlOverlay:
 
         entry = key_section[alias]
         if isinstance(entry, dict):
+            raw_meta = entry.get("metadata_json") if isinstance(entry, dict) else None
+            if isinstance(raw_meta, str) and raw_meta:
+                meta = json.loads(raw_meta)
+            elif isinstance(raw_meta, dict):
+                meta = dict(raw_meta)
+            else:
+                meta = {}
             return ScopedAliasRecord(
                 id=0,
                 scope_id=0,
@@ -80,7 +88,7 @@ class ReadOnlyTomlOverlay:
                 alias=alias,
                 target_id=entry.get("target_id"),
                 target_slug=entry.get("target_slug"),
-                metadata_json=entry.get("metadata_json"),
+                metadata=meta,
             )
         if isinstance(entry, int):
             return ScopedAliasRecord(
@@ -90,7 +98,7 @@ class ReadOnlyTomlOverlay:
                 alias=alias,
                 target_id=entry,
                 target_slug=None,
-                metadata_json=None,
+                metadata=None,
             )
         if isinstance(entry, str):
             return ScopedAliasRecord(
@@ -100,7 +108,7 @@ class ReadOnlyTomlOverlay:
                 alias=alias,
                 target_id=None,
                 target_slug=entry,
-                metadata_json=None,
+                metadata=None,
             )
         return None
 
