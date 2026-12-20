@@ -185,36 +185,69 @@ def build_from_toml(
 
     is_root = len(visited) == 1
     if is_root:
-        for section_name in ("defaults", "cli"):
-            section = data.get(section_name)
-            if isinstance(section, dict):
-                s_meta, s_settings = _split_node_and_settings(section)
-                s_key: ScopeKey = (section_name, "default")
-                s_path: ScopePath = (section_name,)
-                bundle.scopes.append(
-                    ScopeRecord(
-                        namespace=s_key[0],
-                        key=s_key[1],
-                        label=s_meta.get("_label") or section_name,
-                        path=s_path,
-                        parent_scope_key=global_scope,
-                        created_at=s_meta.get("_created_at"),
-                        updated_at=s_meta.get("_updated_at"),
-                        metadata=_extra_metadata(s_meta),
-                    )
+        has_global_scope = any(
+            s.namespace == global_scope[0] and s.key == global_scope[1]
+            for s in bundle.scopes
+        )
+        defaults_section = data.get("defaults")
+        has_defaults = isinstance(defaults_section, dict)
+
+        if not has_global_scope and (
+            has_defaults or data.get("cli") or data.get("workspace")
+        ):
+            d_meta, _ = (
+                _split_node_and_settings(defaults_section) if has_defaults else ({}, {})
+            )
+            bundle.scopes.append(
+                ScopeRecord(
+                    namespace=global_scope[0],
+                    key=global_scope[1],
+                    label=d_meta.get("_label") or "global",
+                    path=global_path,
+                    created_at=d_meta.get("_created_at"),
+                    updated_at=d_meta.get("_updated_at"),
+                    metadata=_extra_metadata(d_meta),
                 )
-                bundle.links.append(
-                    ScopeLinkRecord(
-                        source_scope_key=global_scope,
-                        target_scope_key=s_key,
-                        source_path=global_path,
-                        target_path=s_path,
-                        relation="inherits",
-                    )
+            )
+            has_global_scope = True
+
+        if has_defaults:
+            d_meta, d_settings = _split_node_and_settings(defaults_section)
+            _emit_settings(
+                bundle,
+                global_scope,
+                global_path,
+                d_settings,
+                d_meta.get("_updated_at"),
+            )
+
+        cli_section = data.get("cli")
+        if isinstance(cli_section, dict):
+            s_meta, s_settings = _split_node_and_settings(cli_section)
+            s_key: ScopeKey = ("cli", "default")
+            s_path: ScopePath = ("cli",)
+            bundle.scopes.append(
+                ScopeRecord(
+                    namespace=s_key[0],
+                    key=s_key[1],
+                    label=s_meta.get("_label") or "cli",
+                    path=s_path,
+                    parent_scope_key=global_scope,
+                    created_at=s_meta.get("_created_at"),
+                    updated_at=s_meta.get("_updated_at"),
+                    metadata=_extra_metadata(s_meta),
                 )
-                _emit_settings(
-                    bundle, s_key, s_path, s_settings, s_meta.get("_updated_at")
+            )
+            bundle.links.append(
+                ScopeLinkRecord(
+                    source_scope_key=global_scope,
+                    target_scope_key=s_key,
+                    source_path=global_path,
+                    target_path=s_path,
+                    relation="inherits",
                 )
+            )
+            _emit_settings(bundle, s_key, s_path, s_settings, s_meta.get("_updated_at"))
 
     # 2. Top-level [aliases.<kind>] or [aliases] file includes
     aliases_section = data.get("aliases")
