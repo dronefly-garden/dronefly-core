@@ -6,7 +6,7 @@ from pyinaturalist.converters import ensure_list
 from pyinaturalist.models import User
 from pyinaturalist.v1 import get_user_by_id
 
-from ...models import StatCount
+from ...models import Context, StatCount
 from ...paginator import Paginator, IDPaginator
 
 
@@ -18,12 +18,14 @@ class UserController(pyiNatUserController):
         )
 
     async def from_dronefly_users(
-        self, dronefly_users: Iterable, **params
+        self, dronefly_users: Iterable, ctx: Context, **params
     ) -> Paginator[User]:
         """Get iNat users for list of dronefly users"""
         inat_user_ids = [
-            await self.client.ctx.workspace.inat_user_id(dronefly_user)
+            inat_user_id
             for dronefly_user in dronefly_users
+            if (inat_user_id := await ctx.workspace.inat_user_id(dronefly_user))
+            is not None
         ]
         return self.client.paginate(
             get_user_by_id,
