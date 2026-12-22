@@ -226,6 +226,8 @@ def export_workspace_to_toml_text(
         sc = scopes_by_key.get(prof.user_scope_key)
         lines.append("")
         lines.append(_emit_table_header(["user", ukey]))
+        lines.append(f"_created_at = {_format_toml_value(prof.created_at)}")
+        lines.append(f"_updated_at = {_format_toml_value(prof.updated_at)}")
         if sc and sc.label is not None:
             lines.append(f"_label = {_format_toml_value(sc.label)}")
         if prof.inat_user_id is not None:
@@ -289,6 +291,8 @@ def export_workspace_to_toml_text(
         if mem.scope_key and mem.member_scope_key:
             lines.append("")
             lines.append(_emit_array_table_header(["membership"]))
+            lines.append(f"_created_at = {_format_toml_value(mem.created_at)}")
+            lines.append(f"_updated_at = {_format_toml_value(mem.updated_at)}")
             lines.append(f"scope = {_format_toml_value(list(mem.scope_key))}")
             lines.append(f"member = {_format_toml_value(list(mem.member_scope_key))}")
             lines.append(f"role = {_format_toml_value(mem.role)}")
