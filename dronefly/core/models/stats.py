@@ -35,6 +35,10 @@ class UserProfile:
     annotations_count: int = 0
     project_stats: list[ProjectUserStats] = field(factory=list)
     is_member: bool = False
+    # Badge for full membership, resolved from the workspace's configured
+    # member_event (schema v5) rather than a hardwired "ever" project.
+    member_event_abbrev: Optional[str] = None
+    member_event_emoji: Optional[str] = None
 
 
 __all__ = [

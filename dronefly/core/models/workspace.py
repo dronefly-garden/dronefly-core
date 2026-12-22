@@ -555,3 +555,85 @@ class LayeredWorkspace:
             role=role,
             active_only=active_only,
         )
+
+    # --- Member Event (schema v5) ---
+
+    async def member_event(
+        self,
+        scope_key: ScopeKey = ("workspace", "global"),
+    ) -> Optional[ScopeKey]:
+        """Return the workspace's configured member_event scope key.
+
+        This is the `member_event` setting on the workspace scope (a
+        `["<namespace>", "<key>"]` JSON list in the DB, e.g.
+        `["event", "1:1"]`). It replaces the hardwired "ever" event that
+        used to drive the member badge in `UserFormatter`.
+        """
+        resolved = await self.resolve_setting("member_event", [scope_key])
+        value = resolved.value
+        if not isinstance(value, (list, tuple)) or len(value) != 2:
+            return None
+        namespace, key = value
+        if not isinstance(namespace, str):
+            return None
+        return (namespace, str(key))
+
+    async def member_event_abbrev(
+        self,
+        scope_key: ScopeKey = ("workspace", "global"),
+    ) -> Optional[str]:
+        """Return the alias (e.g. "ever") of the workspace's member_event."""
+        member_key = await self.member_event(scope_key)
+        if member_key is None:
+            return None
+        if member_key[0] == "event":
+            records = await self._controller.list_aliases(member_key, kind="event")
+            if records:
+                return records[0].alias
+        return None
+
+    async def member_event_settings(
+        self,
+        scope_key: ScopeKey = ("workspace", "global"),
+    ) -> dict[str, Any]:
+        """Return the member_event scope's settings (project id, emoji, ...)."""
+        member_key = await self.member_event(scope_key)
+        if member_key is None:
+            return {}
+        records = await self._controller.list_settings(member_key)
+        return {record.name: record.value for record in records}
+
+    async def is_member(
+        self,
+        user_ref: Union[str, int],
+        *,
+        scope_key: ScopeKey = ("workspace", "global"),
+        resolve_local_user=None,
+    ) -> bool:
+        """Return True if `user_ref` is a full member of the workspace.
+
+        Full membership is an active membership in the workspace's
+        member_event scope. `resolve_local_user(user_ref)` may map a
+        Discord/iNat id to the local user scope key; by default the user
+        ref is treated as the local user key (`#1` -> ("user", "1")).
+        """
+        member_key = await self.member_event(scope_key)
+        if member_key is None:
+            return False
+        if resolve_local_user is not None:
+            resolved = resolve_local_user(user_ref)
+            if resolved is None:
+                return False
+            user_scope_key = resolved
+        else:
+            user_scope_key = ("user", str(user_ref).lstrip("#"))
+        record = await self._controller.get_membership(
+            member_key, user_scope_key, role="member"
+        )
+        if record is not None and record.active:
+            return True
+        # Any active membership in the member event counts, not just role="member"
+        memberships = await self._controller.list_memberships(
+            member_key, active_only=True
+        )
+        return any(m.member_scope_key == user_scope_key for m in memberships)

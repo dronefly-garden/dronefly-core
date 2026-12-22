@@ -1603,20 +1603,28 @@ def _format_meta_value(count: int, url: str | None) -> str:
 
 def _sort_project_stats_ever_first(
     project_stats: list[ProjectUserStats],
+    member_event_abbrev: str | None = None,
 ) -> list[ProjectUserStats]:
-    """Return a new list with `ever` (if present, even with project_id=0) first."""
-    ever_items = [s for s in project_stats if s.abbrev == "ever"]
-    other_items = [s for s in project_stats if s.abbrev != "ever"]
-    return ever_items + other_items
+    """Return a new list with the member event first (default: `ever`)."""
+    first = member_event_abbrev or "ever"
+    first_items = [s for s in project_stats if s.abbrev == first]
+    other_items = [s for s in project_stats if s.abbrev != first]
+    return first_items + other_items
 
 
 def _resolve_master_badge(
     project_stats: list[ProjectUserStats],
+    member_event_abbrev: str | None = None,
     default_emoji: str = DEFAULT_MASTER_PROJECT_EMOJI,
 ) -> str | None:
-    """Resolve badge emoji strictly from the `ever` project when marked main."""
+    """Resolve badge emoji from the workspace's member_event project.
+
+    Falls back to the literal `ever` project for legacy callers that do not
+    carry `member_event_abbrev` on the profile.
+    """
+    first = member_event_abbrev or "ever"
     for stats in project_stats:
-        if stats.abbrev == "ever" and getattr(stats, "main", False):
+        if stats.abbrev == first and getattr(stats, "main", False):
             return stats.emoji or default_emoji
     return None
 
@@ -1641,12 +1649,16 @@ class UserFormatter(BaseFormatter):
         base = format_user_link(self.user) if link else format_user_name(self.user)
         badge = None
         if self.profile.is_member:
-            # The master badge is primarily driven by the workspace's `ever` main
-            # event project (which may override the default emoji), but membership
-            # alone is enough to earn the default badge even when no such project
-            # row is present in the profile stats.
+            # The master badge is driven by the workspace's configured
+            # member_event (schema v5). The event's emoji overrides the
+            # default, and membership alone earns the default badge even
+            # when no project row is present in the profile stats.
             badge = (
-                _resolve_master_badge(self.profile.project_stats)
+                self.profile.member_event_emoji
+                or _resolve_master_badge(
+                    self.profile.project_stats,
+                    member_event_abbrev=self.profile.member_event_abbrev,
+                )
                 or DEFAULT_MASTER_PROJECT_EMOJI
             )
         return f"{base} {badge}" if badge else base
@@ -1654,7 +1666,10 @@ class UserFormatter(BaseFormatter):
     def format_description(self) -> str:
         """Format the body (project stats + meta counts) without the title."""
         lines: list[str] = []
-        for stats in _sort_project_stats_ever_first(self.profile.project_stats):
+        for stats in _sort_project_stats_ever_first(
+            self.profile.project_stats,
+            member_event_abbrev=self.profile.member_event_abbrev,
+        ):
             lines.append(self._format_project_stats_line(stats))
         lines.append(" · ".join(self._meta_parts()))
         return "\n".join(lines)

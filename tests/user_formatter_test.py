@@ -32,13 +32,14 @@ def ever_stats():
     )
 
 
-def make_profile(user, project_stats, is_member):
+def make_profile(user, project_stats, is_member, **badge_kwargs):
     return UserProfile(
         user=user,
         identifications_count=10,
         annotations_count=2,
         project_stats=project_stats,
         is_member=is_member,
+        **badge_kwargs,
     )
 
 
@@ -75,7 +76,30 @@ def test_title_has_no_badge_for_non_member(user, ever_stats):
     assert formatter.format_title() == format_user_name(user)
 
 
-def test_embed_dict_title_and_description_carry_badge(user, ever_stats):
+def test_badge_uses_member_event_abbrev(user, ever_stats) -> None:
+    """The badge emoji comes from the configured member_event, not 'ever'."""
+    blitz_stats = ProjectUserStats(
+        project_id=29487,
+        project=None,
+        main=True,
+        abbrev="blitz",
+        emoji=":butterfly:",
+        obs=StatCount(count=5),
+        spp=StatCount(count=3),
+        taxa=StatCount(count=3),
+    )
+    profile = make_profile(
+        user,
+        [blitz_stats],
+        is_member=True,
+        member_event_abbrev="blitz",
+        member_event_emoji=":butterfly:",
+    )
+    formatter = UserFormatter(profile)
+    assert formatter.format_title() == f"{format_user_name(user)} :butterfly:"
+
+
+def test_embed_dict_title_and_description_carry_badge(user, ever_stats) -> None:
     profile = make_profile(user, [ever_stats], is_member=True)
     formatter = UserFormatter(profile, with_link=False)
     embed_dict = formatter.format_embed_dict(description_prefix="<@999> is ")

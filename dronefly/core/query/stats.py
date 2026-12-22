@@ -142,6 +142,9 @@ async def build_user_profile(
     user: User,
     workspace: Optional[Workspace] = None,
     user_ref: Optional[Union[str, int]] = None,
+    *,
+    member_event_abbrev: Optional[str] = None,
+    member_event_emoji: Optional[str] = None,
 ) -> UserProfile:
     """Build a workspace-scoped UserProfile for the given user."""
     event_projects = await workspace.get_event_projects() if workspace else {}
@@ -189,4 +192,6 @@ async def build_user_profile(
         annotations_count=getattr(user, "annotated_observations_count", 0) or 0,
         project_stats=project_stats,
         is_member=is_member,
+        member_event_abbrev=member_event_abbrev,
+        member_event_emoji=member_event_emoji,
     )
