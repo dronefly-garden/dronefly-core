@@ -8,6 +8,115 @@ from dronefly.core.workspace.db import connect_sqlite, initialize_schema
 from dronefly.core.workspace.toml_builder import build_from_toml
 
 
+def test_layered_workspace_user_place_project_lookups(tmp_path: Path) -> None:
+    """LayeredWorkspace user/place/project lookups resolve from the DB."""
+    toml_path = tmp_path / "workspace.toml"
+    toml_path.write_text(
+        """
+[workspace.1]
+_label = "Halifax"
+
+[workspace.1.aliases.place]
+ns = 6853
+hfx = 27573
+
+[workspace.1.aliases.project]
+ever = 48611
+
+[workspace.2]
+_label = "Hub"
+server = ["workspace", "1"]
+""",
+        encoding="utf-8",
+    )
+    db_path = tmp_path / "state.db"
+    conn = connect_sqlite(str(db_path))
+    initialize_schema(conn)
+    bundle = build_from_toml(toml_path)
+    from dronefly.core.workspace.db import (
+        upsert_alias,
+        upsert_scope,
+        upsert_setting,
+    )
+
+    for sc in bundle.scopes:
+        upsert_scope(conn, sc)
+    for st in bundle.settings:
+        if st.scope_key is not None:
+            upsert_setting(conn, st)
+    for al in bundle.aliases:
+        if al.scope_key is not None:
+            upsert_alias(conn, al)
+    conn.close()
+
+    ws = LayeredWorkspace.from_paths(db_path, config_path=toml_path)
+    try:
+        # Seed a user profile keyed by Discord id (as the Red importer does)
+        asyncio.run(
+            ws.upsert_user_profile(
+                ("user", "999"),
+                inat_user_id=424242,
+                inat_place_id=6789,
+                lang="en",
+            )
+        )
+        asyncio.run(ws.set_setting(("workspace", "1"), "inat_place_id", 130864))
+        asyncio.run(ws.set_setting(("workspace", "global"), "inat_place_id", 6712))
+
+        # user() resolves Discord object, local key, and iNat id
+        class FakeDiscordUser:
+            def __init__(self, id):
+                self.id = id
+
+        record = asyncio.run(ws.user(FakeDiscordUser(999)))
+        assert record["inat_user_id"] == 424242
+        assert record["inat_place_id"] == 6789
+        assert record["lang"] == "en"
+
+        record = asyncio.run(ws.user(424242))  # iNat id
+        assert record["inat_user_id"] == 424242
+
+        record = asyncio.run(ws.user("#999"))
+        assert record["inat_user_id"] == 424242
+
+        assert asyncio.run(ws.user(12345)) is None
+
+        # place_id: numeric, alias, home (user -> workspace -> global)
+        assert asyncio.run(ws.place_id("ns", scope_key=("workspace", "1"))) == 6853
+        assert asyncio.run(ws.place_id(555, scope_key=("workspace", "1"))) == 555
+        assert (
+            asyncio.run(
+                ws.place_id("home", FakeDiscordUser(999), scope_key=("workspace", "1"))
+            )
+            == 6789
+        )
+        assert asyncio.run(ws.place_id("home", scope_key=("workspace", "1"))) == 130864
+        assert (
+            asyncio.run(ws.place_id("home", scope_key=("workspace", "2"))) == 6712
+        )  # via hub fallback to global
+
+        # project_id: alias then hub fallback
+        assert asyncio.run(ws.project_id("ever", scope_key=("workspace", "1"))) == 48611
+        assert (
+            asyncio.run(ws.project_id("missing", scope_key=("workspace", "1"))) is None
+        )
+
+        # get_event_projects via owns_event links
+        asyncio.run(ws.get_or_create_scope(("workspace", "1")))
+        asyncio.run(ws.get_or_create_scope(("event", "1:1")))
+        asyncio.run(
+            ws.link_scopes(("workspace", "1"), ("event", "1:1"), relation="owns_event")
+        )
+        asyncio.run(ws.set_setting(("event", "1:1"), "inat_project_id", 29487))
+        asyncio.run(ws.set_setting(("event", "1:1"), "main", True))
+        asyncio.run(ws.set_alias(("event", "1:1"), "event", "ever", target_id=29487))
+        events = asyncio.run(ws.get_event_projects(scope_key=("workspace", "1")))
+        assert events["ever"]["project_id"] == 29487
+        assert events["ever"]["main"] is True
+    finally:
+        ws.close()
+
+
 def test_member_event_resolution_and_membership(tmp_path: Path) -> None:
     """member_event / is_member resolve through schema v5 membership."""
     toml_path = tmp_path / "workspace.toml"

@@ -570,6 +570,233 @@ class LayeredWorkspace:
             active_only=active_only,
         )
 
+    # --- User lookups (DB-backed, mirrors Workspace contract) ---
+
+    async def resolve_local_user(
+        self,
+        user_ref: Union[str, int],
+    ) -> Optional[ScopeKey]:
+        """Map a user reference to its user scope key.
+
+        Accepts a Discord ``Member``/``User`` object (via its ``id``), a local
+        ``#<id>``/``<id>`` key, or an iNat user id (via
+        ``find_users_by_inat_id``). The Red importer writes user scopes keyed
+        by Discord id (``("user", str(discord_id))``), so a bare int that
+        matches an existing scope is preferred over treating it as an iNat id.
+        """
+        raw = getattr(user_ref, "id", user_ref)
+        stripped = str(raw).lstrip("#")
+        if str(raw).startswith("#"):
+            return ("user", stripped) if stripped else None
+        profile = await self._controller.get_user_profile(("user", stripped))
+        if profile is not None:
+            return ("user", stripped)
+        try:
+            inat_id = int(stripped)
+        except (TypeError, ValueError):
+            inat_id = None
+        if inat_id is not None:
+            matches = await self._controller.find_users_by_inat_id(inat_id)
+            if matches:
+                first = matches[0]
+                if first.user_scope_key is not None:
+                    return first.user_scope_key
+        return ("user", stripped) if stripped else None
+
+    async def user(self, name_or_id: Union[str, int]) -> Optional[dict]:
+        """Return the user record for `name_or_id` from the DB, if configured."""
+        scope_key = await self.resolve_local_user(name_or_id)
+        if scope_key is None:
+            return None
+        profile = await self._controller.get_user_profile(scope_key)
+        if profile is None:
+            raw = getattr(name_or_id, "id", name_or_id)
+            try:
+                matches = await self._controller.find_users_by_inat_id(int(str(raw)))
+            except (TypeError, ValueError):
+                matches = []
+            if matches:
+                profile = matches[0]
+            else:
+                return None
+        record: dict[str, Any] = {}
+        if profile.inat_user_id is not None:
+            record["inat_user_id"] = profile.inat_user_id
+        if profile.inat_place_id is not None:
+            record["inat_place_id"] = profile.inat_place_id
+        if profile.lang is not None:
+            record["lang"] = profile.lang
+        record["known_all"] = bool(profile.known_all)
+        return record
+
+    async def inat_user_id(
+        self, name_or_id: Union[str, int]
+    ) -> Optional[Union[int, str]]:
+        record = await self.user(name_or_id)
+        return record.get("inat_user_id") if record else None
+
+    async def _hub_workspace_key(self, scope_key: ScopeKey) -> Optional[ScopeKey]:
+        """Return the hub workspace scope key for `scope_key`, if any."""
+        found, value = await self._controller.get_setting(scope_key, "server")
+        if not found or not isinstance(value, (list, tuple)) or len(value) != 2:
+            return None
+        namespace, key = value
+        if namespace != "workspace":
+            return None
+        return ("workspace", str(key))
+
+    async def _resolve_alias_target(
+        self, kind: str, abbrev: Union[str, int], scope_key: ScopeKey
+    ) -> Optional[int]:
+        """Resolve `abbrev` to a target id on `scope_key`, then on its hub."""
+        key = str(abbrev).lower()
+        found = await self.resolve_alias(kind, key, [scope_key])
+        if found is not None:
+            record, _source, _scope = found
+            if record.target_id is not None:
+                return record.target_id
+        hub = await self._hub_workspace_key(scope_key)
+        if hub is not None and hub != scope_key:
+            found = await self.resolve_alias(kind, key, [hub])
+            if found is not None:
+                record, _source, _scope = found
+                if record.target_id is not None:
+                    return record.target_id
+        return None
+
+    async def inat_place_id(
+        self,
+        abbrev: Union[str, int],
+        user: Optional[Union[str, int]] = None,
+        *,
+        scope_key: ScopeKey = ("workspace", "global"),
+    ) -> Optional[int]:
+        """Return the iNat place id for `abbrev`, including "home" resolution.
+
+        Order: numeric id -> user profile home -> workspace `home` setting ->
+        `inat_place_id` setting -> `kind="place"` alias (workspace then hub)
+        -> global `inat_place_id`.
+        """
+        if isinstance(abbrev, int) or (isinstance(abbrev, str) and abbrev.isnumeric()):
+            return int(abbrev)
+        key = str(abbrev).lower()
+        if key == "home":
+            if user is not None:
+                record = await self.user(user)
+                if record and record.get("inat_place_id"):
+                    return record["inat_place_id"]
+            resolved = await self.resolve_setting("home", [scope_key])
+            if resolved.value is not None:
+                try:
+                    return int(resolved.value)
+                except (TypeError, ValueError):
+                    pass
+            resolved = await self.resolve_setting("inat_place_id", [scope_key])
+            if resolved.value is not None:
+                try:
+                    return int(resolved.value)
+                except (TypeError, ValueError):
+                    pass
+            resolved = await self.resolve_setting(
+                "inat_place_id", [("workspace", "global")]
+            )
+            if resolved.value is not None:
+                try:
+                    return int(resolved.value)
+                except (TypeError, ValueError):
+                    return None
+            return None
+        return await self._resolve_alias_target("place", key, scope_key)
+
+    async def inat_project_id(
+        self,
+        abbrev: Union[str, int],
+        *,
+        scope_key: ScopeKey = ("workspace", "global"),
+    ) -> Optional[int]:
+        """Return the iNat project id for `abbrev` (workspace then hub)."""
+        if isinstance(abbrev, int) or (isinstance(abbrev, str) and abbrev.isnumeric()):
+            return int(abbrev)
+        key = str(abbrev).lower()
+        return await self._resolve_alias_target("project", key, scope_key)
+
+    async def place_id(
+        self,
+        abbrev: Union[str, int],
+        discord_user=None,
+        *,
+        scope_key: ScopeKey = ("workspace", "global"),
+    ) -> Optional[int]:
+        """Discord-facing alias for `inat_place_id`."""
+        user = (
+            getattr(discord_user, "id", discord_user)
+            if discord_user is not None
+            else None
+        )
+        return await self.inat_place_id(abbrev, user, scope_key=scope_key)
+
+    async def project_id(
+        self,
+        abbrev: Union[str, int],
+        discord_user=None,
+        *,
+        scope_key: ScopeKey = ("workspace", "global"),
+    ) -> Optional[int]:
+        """Discord-facing alias for `inat_project_id`."""
+        return await self.inat_project_id(abbrev, scope_key=scope_key)
+
+    async def user_id(
+        self, user_ref: Union[str, int], anywhere: bool = True
+    ) -> Optional[Union[int, str]]:
+        """Discord-facing alias for `inat_user_id`."""
+        return await self.inat_user_id(getattr(user_ref, "id", user_ref))
+
+    async def get_event_projects(
+        self,
+        *,
+        scope_key: ScopeKey = ("workspace", "global"),
+    ) -> dict[str, dict]:
+        """Project schema v5 event scopes into the legacy event dict shape.
+
+        Core cannot import ``dronefly.discord``; this mirrors
+        ``event_projects_from_workspace_bundle`` inline so the bot and any
+        other frontend share one implementation.
+        """
+        links = await self._controller.get_linked_scope_keys(scope_key)
+        event_keys: list[ScopeKey] = [target for target, _p in links]
+        result: dict[str, dict] = {}
+        for event_key in event_keys:
+            settings = {
+                record.name: record.value
+                for record in await self._controller.list_settings(event_key)
+            }
+            project_id = settings.get("inat_project_id")
+            aliases = await self._controller.list_aliases(event_key, kind="event")
+            if project_id is None and aliases and aliases[0].target_id is not None:
+                project_id = aliases[0].target_id
+            teams = settings.get("teams")
+            if isinstance(teams, (list, tuple)):
+                teams_str = ",".join(str(t) for t in teams)
+            elif teams is None:
+                teams_str = ""
+            else:
+                teams_str = str(teams)
+            cfg: dict[str, Any] = {
+                "project_id": int(project_id) if project_id is not None else 0,
+                "main": bool(settings.get("main", False)),
+                "teams": teams_str,
+                "role": settings.get("role"),
+                "emoji": settings.get("emoji"),
+                "message": settings.get("message"),
+            }
+            for alias in aliases:
+                result.setdefault(alias.alias, cfg)
+        return result
+
+    async def apply_bundle(self, bundle: Any) -> None:
+        """Persist a WorkspaceBundle into SQLite."""
+        await self._controller.apply_bundle(bundle)
+
     # --- Member Event (schema v5) ---
 
     async def member_event(
@@ -629,7 +856,8 @@ class LayeredWorkspace:
         Full membership is an active membership in the workspace's
         member_event scope. `resolve_local_user(user_ref)` may map a
         Discord/iNat id to the local user scope key; by default the user
-        ref is treated as the local user key (`#1` -> ("user", "1")).
+        ref is resolved via :meth:`resolve_local_user`, which handles
+        Discord objects, `#<id>` local keys, and iNat ids.
         """
         member_key = await self.member_event(scope_key)
         if member_key is None:
@@ -640,13 +868,14 @@ class LayeredWorkspace:
                 return False
             user_scope_key = resolved
         else:
-            user_scope_key = ("user", str(user_ref).lstrip("#"))
+            user_scope_key = await self.resolve_local_user(user_ref)
+            if user_scope_key is None:
+                return False
         record = await self._controller.get_membership(
             member_key, user_scope_key, role="member"
         )
         if record is not None and record.active:
             return True
-        # Any active membership in the member event counts, not just role="member"
         memberships = await self._controller.list_memberships(
             member_key, active_only=True
         )
