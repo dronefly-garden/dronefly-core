@@ -258,18 +258,16 @@ def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
                         scope_key=ev_scope,
                     )
                 )
-                for portable_key in ("emoji", "role", "teams"):
-                    if (
-                        portable_key in event_cfg
-                        and event_cfg[portable_key] is not None
-                    ):
-                        settings.append(
-                            ScopedSettingRecord(
-                                name=portable_key,
-                                value=event_cfg[portable_key],
-                                scope_key=ev_scope,
-                            )
+                for portable_key, value in event_cfg.items():
+                    if portable_key == "project_id" or value is None:
+                        continue
+                    settings.append(
+                        ScopedSettingRecord(
+                            name=portable_key,
+                            value=value,
+                            scope_key=ev_scope,
                         )
+                    )
                 aliases.append(
                     ScopedAliasRecord(
                         kind="event",
@@ -333,6 +331,8 @@ def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
         inat_user_id = _to_int_or_none(user_cfg.get("inat_user_id"))
         known_all = bool(user_cfg.get("known_all", False))
         lang = user_cfg.get("lang") or None
+        if lang == "None":  # literal string produced by schema <=2 clear operations
+            lang = None
 
         raw_known_in = user_cfg.get("known_in")
         known_guild_scopes: list[ScopeKey] = []

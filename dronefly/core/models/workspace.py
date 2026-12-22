@@ -359,6 +359,11 @@ class LayeredWorkspace:
 
     # --- Scope & Link Operations ---
 
+    async def list_scopes(
+        self, *, namespace: Optional[str] = None
+    ) -> list[ScopeRecord]:
+        return await self._controller.list_scopes(namespace=namespace)
+
     async def get_or_create_scope(
         self,
         scope_key: ScopeKey,
@@ -508,6 +513,14 @@ class LayeredWorkspace:
             lang=lang,
             known_all=known_all,
         )
+
+    async def list_user_profiles(self) -> list[UserProfileRecord]:
+        return await self._controller.list_user_profiles()
+
+    async def update_user_profile(
+        self, user_scope_key: ScopeKey, **changes: Any
+    ) -> UserProfileRecord:
+        return await self._controller.update_user_profile(user_scope_key, **changes)
 
     async def delete_user_profile(self, user_scope_key: ScopeKey) -> bool:
         return await self._controller.delete_user_profile(user_scope_key)
@@ -762,8 +775,12 @@ class LayeredWorkspace:
         ``event_projects_from_workspace_bundle`` inline so the bot and any
         other frontend share one implementation.
         """
-        links = await self._controller.get_linked_scope_keys(scope_key)
-        event_keys: list[ScopeKey] = [target for target, _p in links]
+        event_keys: list[ScopeKey] = []
+        for link in await self._controller.list_links(scope_key):
+            if link.relation != "owns_event" or not link.target_scope_key:
+                continue
+            if link.target_scope_key not in event_keys:
+                event_keys.append(link.target_scope_key)
         result: dict[str, dict] = {}
         for event_key in event_keys:
             settings = {
@@ -796,6 +813,13 @@ class LayeredWorkspace:
     async def apply_bundle(self, bundle: Any) -> None:
         """Persist a WorkspaceBundle into SQLite."""
         await self._controller.apply_bundle(bundle)
+
+    async def list_memberships_for_member(
+        self, member_scope_key: ScopeKey, *, scope_namespace: Optional[str] = None
+    ) -> list[ScopeMembershipRecord]:
+        return await self._controller.list_memberships_for_member(
+            member_scope_key, scope_namespace=scope_namespace
+        )
 
     # --- Member Event (schema v5) ---
 

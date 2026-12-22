@@ -48,6 +48,34 @@ async def test_user_profile_crud_and_multi_user_same_inat_id(
 
 
 @pytest.mark.asyncio
+async def test_scope_listing_and_profile_field_updates(controller) -> None:
+    user_key = ("user", "1001")
+    profile = await controller.update_user_profile(
+        user_key, inat_user_id=42, lang="en", known_all=True
+    )
+    assert profile.known_all is True
+    profile = await controller.update_user_profile(
+        user_key, lang=None, inat_user_id=None
+    )
+    assert profile.lang is None
+    assert profile.inat_user_id is None
+    assert profile.known_all is True
+    assert not hasattr(profile, "inat_login")
+    assert await controller.list_user_profiles() != []
+    assert [p.user_scope_key for p in await controller.list_user_profiles()] == [
+        user_key
+    ]
+    assert ("user", "1001") in [sc.scope_key for sc in await controller.list_scopes()]
+
+    ws = ("workspace", "500")
+    await controller.upsert_membership(ws, user_key)
+    memberships = await controller.list_memberships_for_member(
+        user_key, scope_namespace="workspace"
+    )
+    assert [(m.scope_key, m.member_scope_key) for m in memberships] == [(ws, user_key)]
+
+
+@pytest.mark.asyncio
 async def test_settings_aliases_links_and_memberships(
     controller: WorkspaceController,
 ) -> None:
@@ -70,6 +98,10 @@ async def test_settings_aliases_links_and_memberships(
 
     await controller.link_scopes(guild, parent, relation="inherits", priority=10)
     assert await controller.get_linked_scope_keys(guild) == [(parent, 10)]
+    links = await controller.list_links(guild)
+    assert [(link.source_scope_key, link.target_scope_key) for link in links] == [
+        (guild, parent)
+    ]
     assert await controller.unlink_scopes(guild, parent) == 1
     assert await controller.get_linked_scope_keys(guild) == []
 

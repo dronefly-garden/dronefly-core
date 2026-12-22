@@ -231,9 +231,12 @@ class WorkspaceController:
     def _list_links_sync(self, source_key: ScopeKey) -> list[ScopeLinkRecord]:
         rows = self._conn.execute(
             """
-            SELECT l.*
+            SELECT l.*,
+                   src.namespace AS source_namespace, src.key AS source_key,
+                   dst.namespace AS target_namespace, dst.key AS target_key
             FROM scope_links AS l
             JOIN scopes AS src ON src.id = l.source_scope_id
+            JOIN scopes AS dst ON dst.id = l.target_scope_id
             WHERE src.namespace = ? AND src.key = ?
             ORDER BY l.priority ASC, l.id ASC
             """,
@@ -244,6 +247,24 @@ class WorkspaceController:
     async def list_links(self, source_key: ScopeKey) -> list[ScopeLinkRecord]:
         """List outgoing link records for a source scope."""
         return await self._run(self._list_links_sync, source_key)
+
+    def _list_scopes_sync(
+        self, *, namespace: Optional[str] = None
+    ) -> list[ScopeRecord]:
+        if namespace is None:
+            rows = self._conn.execute("SELECT * FROM scopes ORDER BY id ASC").fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM scopes WHERE namespace = ? ORDER BY id ASC",
+                (namespace,),
+            ).fetchall()
+        return [_row_to_scope(r) for r in rows]
+
+    async def list_scopes(
+        self, *, namespace: Optional[str] = None
+    ) -> list[ScopeRecord]:
+        """List all scopes, optionally restricted to one namespace."""
+        return await self._run(self._list_scopes_sync, namespace=namespace)
 
     # --- Scoped Settings ---
 
@@ -567,6 +588,75 @@ class WorkspaceController:
             known_all=known_all,
         )
 
+    def _list_user_profiles_sync(self) -> list[UserProfileRecord]:
+        rows = self._conn.execute("""
+            SELECT up.*, sc.namespace, sc.key
+            FROM user_profiles AS up
+            JOIN scopes AS sc ON sc.id = up.user_scope_id
+            ORDER BY up.id ASC
+            """).fetchall()
+        records: list[UserProfileRecord] = []
+        for row in rows:
+            data = dict(row)
+            namespace = data.pop("namespace")
+            key = data.pop("key")
+            data["known_all"] = bool(data["known_all"])
+            data["user_scope_key"] = (namespace, key)
+            data["user_key"] = key
+            records.append(UserProfileRecord(**data))
+        return records
+
+    async def list_user_profiles(self) -> list[UserProfileRecord]:
+        """List every persisted user profile with its user scope key."""
+        return await self._run(self._list_user_profiles_sync)
+
+    def _update_user_profile_sync(
+        self, user_scope_key: ScopeKey, **changes: Any
+    ) -> UserProfileRecord:
+        allowed = {"inat_user_id", "inat_place_id", "lang", "known_all"}
+        unknown = set(changes) - allowed
+        if unknown:
+            raise ValueError(f"Unknown user profile fields: {sorted(unknown)!r}")
+        now = utcnow_iso()
+        with self._conn:
+            scope = self._get_or_create_scope_sync(user_scope_key)
+            self._conn.execute(
+                "INSERT OR IGNORE INTO user_profiles (user_scope_id, updated_at) VALUES (?, ?)",
+                (scope.id, now),
+            )
+            if changes:
+                values = [
+                    int(bool(v)) if name == "known_all" and v is not None else v
+                    for name, v in changes.items()
+                ]
+                sql = ", ".join(f"{name} = ?" for name in changes)
+                sql_statement = (
+                    f"UPDATE user_profiles SET {sql}, updated_at = ?"  # nosec B608
+                    " WHERE user_scope_id = ?"
+                )
+                self._conn.execute(sql_statement, (*values, now, scope.id))
+            row = self._conn.execute(
+                "SELECT * FROM user_profiles WHERE user_scope_id = ?",
+                (scope.id,),
+            ).fetchone()
+        if row is None:
+            raise RuntimeError("user_profile row missing after update")
+        data = dict(row)
+        data["known_all"] = bool(data["known_all"])
+        return UserProfileRecord(**data)
+
+    async def update_user_profile(
+        self, user_scope_key: ScopeKey, **changes: Any
+    ) -> UserProfileRecord:
+        """Set explicit profile fields, including clearing fields with None.
+
+        Unlike ``upsert_user_profile``, None is written as NULL instead of
+        preserving the old value. Omitted fields are left unchanged.
+        """
+        return await self._run(
+            self._update_user_profile_sync, user_scope_key, **changes
+        )
+
     def _delete_user_profile_sync(self, user_scope_key: ScopeKey) -> bool:
         with self._conn:
             cur = self._conn.execute(
@@ -855,6 +945,43 @@ class WorkspaceController:
             active_only=active_only,
         )
 
+    def _list_memberships_for_member_sync(
+        self, member_scope_key: ScopeKey, *, scope_namespace: Optional[str] = None
+    ) -> list[ScopeMembershipRecord]:
+        sql = """
+            SELECT m.*, sc.namespace AS scope_namespace, sc.key AS scope_key
+            FROM scope_memberships AS m
+            JOIN scopes AS sc ON sc.id = m.scope_id
+            JOIN scopes AS ms ON ms.id = m.member_scope_id
+            WHERE ms.namespace = ? AND ms.key = ?
+        """
+        params: list[Any] = [member_scope_key[0], member_scope_key[1]]
+        if scope_namespace is not None:
+            sql += " AND sc.namespace = ?"
+            params.append(scope_namespace)
+        sql += " ORDER BY m.id ASC"
+        rows = self._conn.execute(sql, params).fetchall()
+        records: list[ScopeMembershipRecord] = []
+        for row in rows:
+            data = dict(row)
+            namespace = data.pop("scope_namespace")
+            key = data.pop("scope_key")
+            data["active"] = bool(data["active"])
+            data["scope_key"] = (namespace, key)
+            data["member_scope_key"] = member_scope_key
+            records.append(ScopeMembershipRecord(**data))
+        return records
+
+    async def list_memberships_for_member(
+        self, member_scope_key: ScopeKey, *, scope_namespace: Optional[str] = None
+    ) -> list[ScopeMembershipRecord]:
+        """List a member's memberships, optionally in one scope namespace."""
+        return await self._run(
+            self._list_memberships_for_member_sync,
+            member_scope_key,
+            scope_namespace=scope_namespace,
+        )
+
     # --- Workspace Bundles ---
 
     def _apply_bundle_sync(self, bundle: Any) -> None:
@@ -910,6 +1037,16 @@ def _row_to_scope_link(row: sqlite3.Row) -> ScopeLinkRecord:
         id=row["id"],
         source_scope_id=row["source_scope_id"],
         target_scope_id=row["target_scope_id"],
+        source_scope_key=(
+            (str(row["source_namespace"]), str(row["source_key"]))
+            if "source_namespace" in row.keys()
+            else None
+        ),
+        target_scope_key=(
+            (str(row["target_namespace"]), str(row["target_key"]))
+            if "target_namespace" in row.keys()
+            else None
+        ),
         relation=row["relation"],
         priority=row["priority"],
         metadata=metadata,

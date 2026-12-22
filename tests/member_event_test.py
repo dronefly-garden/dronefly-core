@@ -117,6 +117,29 @@ server = ["workspace", "1"]
         ws.close()
 
 
+def test_layered_workspace_event_lookup_ignores_non_event_links(tmp_path: Path) -> None:
+    """Only owns_event links contribute events, not arbitrary outgoing links."""
+    ws = LayeredWorkspace.from_paths(tmp_path / "state.db")
+
+    async def scenario():
+        ws_key = ("workspace", "1")
+        event_key = ("event", "1:1")
+        other_key = ("workspace", "2")
+        await ws.link_scopes(ws_key, event_key, relation="owns_event")
+        await ws.link_scopes(ws_key, other_key, relation="inherits")
+        await ws.set_setting(event_key, "inat_project_id", 29487)
+        await ws.set_alias(event_key, "event", "ever", target_id=29487)
+        await ws.set_alias(other_key, "event", "not_an_event", target_id=999)
+        events = await ws.get_event_projects(scope_key=ws_key)
+        assert events["ever"]["project_id"] == 29487
+        assert "not_an_event" not in events
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        ws.close()
+
+
 def test_member_event_resolution_and_membership(tmp_path: Path) -> None:
     """member_event / is_member resolve through schema v5 membership."""
     toml_path = tmp_path / "workspace.toml"
