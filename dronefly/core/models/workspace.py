@@ -30,6 +30,43 @@ def parse_scope_key(raw: str) -> ScopeKey:
     raise ValueError(f"Invalid scope key format: {raw!r}")
 
 
+def scope_path_to_key(path: ScopePath) -> ScopeKey:
+    """Build a ScopeKey from a TOML dotted path.
+
+    Workspace TOML paths (see ``docs/tasks/workspace-toml-schema.md`` in the
+    monorepo) are: ``(workspace, global)``, ``(cli,)``, ``(user, <id>)``,
+    ``(workspace, <id>)`` and ``(workspace, <id>, event, <local event id>)``.
+    Nested event scopes use the DB key ``<workspace id>:<local event id>``,
+    e.g. ``(event, "1:1")``.
+    """
+    if not path:
+        raise ValueError("Empty scope path")
+    if path[0] == "user" and len(path) == 2:
+        return ("user", str(path[1]))
+    if path[0] == "workspace" and len(path) == 2:
+        return ("workspace", str(path[1]))
+    if path[0] == "workspace" and len(path) == 4 and path[2] == "event":
+        return ("event", f"{path[1]}:{path[3]}")
+    if path[0] == "cli" and len(path) == 1:
+        return ("cli", "default")
+    raise ValueError(f"Unrecognized scope path: {path!r}")
+
+
+def scope_key_to_path(scope_key: ScopeKey) -> ScopePath:
+    """Build a TOML dotted path from a ScopeKey (inverse of scope_path_to_key)."""
+    namespace, key = scope_key
+    if namespace == "workspace":
+        return ("workspace", str(key))
+    if namespace == "user":
+        return ("user", str(key))
+    if namespace == "cli" and key == "default":
+        return ("cli",)
+    if namespace == "event" and ":" in key:
+        server_id, event_id = key.split(":", 1)
+        return ("workspace", server_id, "event", event_id)
+    raise ValueError(f"Unrecognized scope key: {scope_key!r}")
+
+
 @define(frozen=True)
 class ScopeRecord:
     namespace: str

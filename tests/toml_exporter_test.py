@@ -45,6 +45,82 @@ def test_export_empty_workspace_produces_valid_toml() -> None:
         conn.close()
 
 
+def test_workspace_toml_overlay_reads_canonical_toml(tmp_path: Path) -> None:
+    """ReadOnlyTomlOverlay reads the same TOML layout the exporter writes."""
+    from dronefly.core.controllers.scope_resolver import ReadOnlyTomlOverlay
+
+    toml_path = tmp_path / "config.toml"
+    toml_path.write_text(
+        """
+[defaults]
+per_page = 20
+
+[aliases.place]
+blufftrail = 888
+""",
+        encoding="utf-8",
+    )
+
+    overlay = ReadOnlyTomlOverlay.from_file(toml_path)
+    found, value = overlay.get_setting(("workspace", "global"), "per_page")
+    assert found is True
+    assert value == 20
+
+    rec = overlay.get_alias(("workspace", "global"), "place", "blufftrail")
+    assert rec is not None
+    assert rec.target_id == 888
+
+    miss_found, _ = overlay.get_setting(("workspace", "global"), "missing")
+    assert miss_found is False
+    assert overlay.get_alias(("workspace", "global"), "place", "nope") is None
+
+
+def test_non_structural_link_round_trip(tmp_path: Path) -> None:
+    """Non-structural [[link]] entries (path form) survive a TOML round trip."""
+    src = tmp_path / "workspace.toml"
+    src.write_text(
+        """
+[workspace.1]
+
+[[link]]
+source = "workspace.1"
+target = "workspace.global"
+relation = "review"
+priority = 5
+""",
+        encoding="utf-8",
+    )
+    bundle = build_from_toml(src)
+    assert any(
+        link.relation == "review"
+        and link.priority == 5
+        and link.source_scope_key == ("workspace", "1")
+        and link.target_scope_key == ("workspace", "global")
+        for link in bundle.links
+    )
+
+    conn = _make_db()
+    try:
+        for sc in bundle.scopes:
+            upsert_scope(conn, sc)
+        for link in bundle.links:
+            if link.relation not in {"contains", "inherits", "owns_event"}:
+                upsert_scope_link(conn, link)
+        text = export_workspace_to_toml_text(conn)
+        parsed = tomllib.loads(text)
+        link_tables = parsed.get("link", [])
+        if isinstance(link_tables, dict):
+            link_tables = [link_tables]
+        assert any(
+            entry.get("source") == "workspace.1"
+            and entry.get("target") == "workspace.global"
+            for entry in link_tables
+        )
+        assert "member" not in text
+    finally:
+        conn.close()
+
+
 def test_export_includes_scopes_aliases_profiles_events_and_tokens() -> None:
     conn = _make_db()
     try:
@@ -102,8 +178,9 @@ def test_export_includes_scopes_aliases_profiles_events_and_tokens() -> None:
         )
 
         srv_id = "9876543210"
-        proj_id = "29487"
-        ev_key = server_event_scope_key(srv_id, proj_id)
+        ev_local_id = "1"
+        proj_id = 29487
+        ev_key = server_event_scope_key(srv_id, ev_local_id)
         upsert_scope(
             conn, ScopeRecord(namespace="workspace", key=srv_id, label="iNat Server")
         )
@@ -119,13 +196,19 @@ def test_export_includes_scopes_aliases_profiles_events_and_tokens() -> None:
                 namespace=ev_key[0], key=ev_key[1], label="Team Rainbow Lorikeets"
             ),
         )
+        upsert_setting(
+            conn,
+            ScopedSettingRecord(
+                scope_key=ev_key, name="inat_project_id", value=proj_id
+            ),
+        )
         upsert_alias(
             conn,
             ScopedAliasRecord(
                 scope_key=ev_key,
                 kind="event",
                 alias="lorikeets",
-                target_id=29487,
+                target_id=proj_id,
             ),
         )
         upsert_alias(
@@ -134,7 +217,7 @@ def test_export_includes_scopes_aliases_profiles_events_and_tokens() -> None:
                 scope_key=ev_key,
                 kind="event",
                 alias="loris",
-                target_id=29487,
+                target_id=proj_id,
             ),
         )
 
@@ -177,18 +260,23 @@ def test_export_includes_scopes_aliases_profiles_events_and_tokens() -> None:
 
         ws_section = parsed["workspace"][srv_id]
         assert ws_section["prefix"] == "!"
-        ev_section = ws_section["event"][proj_id]
+        ev_section = ws_section["event"][ev_local_id]
         assert ev_section["_label"] == "Team Rainbow Lorikeets"
-        assert ev_section["project_id"] == 29487
+        assert ev_section["inat_project_id"] == proj_id
         assert ev_section["alias"] == ["lorikeets", "loris"]
 
-        memberships = parsed.get("membership", [])
-        if isinstance(memberships, dict):
-            memberships = [memberships]
+        # Memberships are nested under their owning event section
+        nested_memberships = ev_section.get("membership", [])
+        if isinstance(nested_memberships, dict):
+            nested_memberships = [nested_memberships]
         assert any(
-            m.get("token") == "role-lorikeet-team" and m.get("active") is True
-            for m in memberships
+            m.get("token") == "role-lorikeet-team"
+            and m.get("active") is True
+            and m.get("member") == "user.1001"
+            for m in nested_memberships
         )
+        # Structural links are derived from nesting and not exported
+        assert "link" not in parsed
     finally:
         conn.close()
 

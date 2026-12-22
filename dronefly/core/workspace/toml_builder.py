@@ -7,7 +7,7 @@ from typing import Any
 
 import attrs
 
-from ..models.workspace import (
+from dronefly.core.models.workspace import (
     ScopeKey,
     ScopeLinkRecord,
     ScopeMembershipRecord,
@@ -16,10 +16,35 @@ from ..models.workspace import (
     ScopedAliasRecord,
     ScopedSettingRecord,
     UserProfileRecord,
+    scope_key_to_path,
+    scope_path_to_key,
 )
+from dronefly.core.workspace.db import server_event_scope_key
 
 NODE_META_KEYS = {"_created_at", "_updated_at", "_label"}
-RESERVED_SECTIONS = {"aliases", "user", "workspace", "defaults", "cli"}
+PROFILE_KEYS = {"inat_user_id", "inat_place_id", "lang", "known_all"}
+RESERVED_SECTIONS = {
+    "aliases",
+    "user",
+    "workspace",
+    "defaults",
+    "cli",
+    "link",
+    "membership",
+}
+
+# Setting names whose values are Dronefly scope references rather than plain
+# data. These expand to a JSON-safe ``["<namespace>", "<key>"]`` list in the
+# database so that import/export is symmetric (see
+# docs/tasks/workspace-toml-schema.md in the monorepo). The single element
+# form is accepted when the name already implies the namespace, e.g.
+# ``default_user = 1`` and ``member_event = 1``.
+SCOPE_REF_BY_CHILD_NAMESPACE: dict[str, str] = {
+    "default_user": "user",
+    "member_event": "event",
+}
+SCOPE_REF_NAMESPACELESS = {"scope", "member", "source", "target"}
+SCOPE_REF_ANY = set(SCOPE_REF_BY_CHILD_NAMESPACE) | set(SCOPE_REF_NAMESPACELESS)
 
 
 @dataclass
@@ -40,8 +65,129 @@ class WorkspaceBundle:
         self.memberships.extend(other.memberships)
 
 
-def event_scope_key(server_id: str | int, inat_project_id: str | int) -> ScopeKey:
-    return ("event", f"{server_id}:{inat_project_id}")
+def event_scope_key(server_id: str | int, event_id: str | int) -> ScopeKey:
+    """Alias of ``server_event_scope_key`` kept for backwards compatibility."""
+    return server_event_scope_key(server_id, event_id)
+
+
+def _is_int_like(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _relativize_scope_ref(
+    scope_key: ScopeKey,
+    *,
+    owner_path: ScopePath,
+) -> Any:
+    """Render a DB scope key in TOML form relative to ``owner_path``.
+
+    This is the inverse of :func:`_expand_scope_ref`: a scope nested under
+    ``owner_path`` renders as ``["<child namespace>", <child id>]``, and any
+    other nested scope renders as its dotted ``ScopePath``.
+    """
+    namespace, key = scope_key
+    try:
+        path = scope_key_to_path(scope_key)
+    except ValueError:
+        return [namespace, str(key)]
+    if len(path) > len(owner_path) and path[: len(owner_path)] == tuple(owner_path):
+        child_namespace, child_key = path[len(owner_path)], path[len(owner_path) + 1]
+        if child_namespace == "event":
+            scoped = server_event_scope_key(str(owner_path[1]), str(child_key))
+            if scoped == scope_key:
+                return [
+                    child_namespace,
+                    int(child_key) if str(child_key).isdigit() else str(child_key),
+                ]
+            return [namespace, str(key)]
+        if (
+            scope_key_to_path((child_namespace, str(child_key)))
+            == path[: len(owner_path) + 2]
+        ):
+            return [
+                child_namespace,
+                int(child_key) if str(child_key).isdigit() else str(child_key),
+            ]
+    return ".".join(path)
+
+
+def is_scope_ref_setting(name: str, value: Any) -> bool:
+    """Return True for settings stored as a ``["<namespace>", "<key>"]`` list."""
+    return (
+        name in SCOPE_REF_ANY
+        and isinstance(value, (list, tuple))
+        and len(value) == 2
+        and isinstance(value[0], str)
+    )
+
+
+def _scope_ref_value(scope_key: ScopeKey, *, owner_path: ScopePath) -> Any:
+    """Convert a DB scope key into a scope reference value relative to owner_path."""
+    return _relativize_scope_ref(scope_key, owner_path=owner_path)
+
+
+def _expand_scope_ref(
+    name: str,
+    value: Any,
+    *,
+    owner_path: ScopePath,
+) -> Any:
+    """Expand a scope reference in TOML value form to a DB-ready value.
+
+    Plain values (``inat_user_id``, numbers, ...) pass through unchanged.
+    Accepted scope reference forms:
+
+    - ``["<namespace>", <id>]``: a child scope of ``owner_path``.
+    - ``["<namespace>", "<raw db key>"]``: also accepted for losslessness.
+    - ``"<workspace>.<id>.event.<local id>"``: any other nested scope, i.e.
+      ``".".join(ScopePath)``.
+    - a bare id or ``[<id>]`` when ``name`` implies the namespace
+      (``default_user``, ``member_event``).
+
+    Everything else is returned as-is so bare integers and non-reference
+    strings such as ``"activity:5m"`` are preserved.
+    """
+    if isinstance(value, (list, tuple)):
+        if len(value) == 2 and isinstance(value[0], str):
+            namespace, raw_key = value[0], value[1]
+            if (
+                namespace == "event"
+                and owner_path[:1] == ("workspace",)
+                and len(owner_path) == 2
+                and ":" not in str(raw_key)
+            ):
+                return [
+                    "event",
+                    f"{owner_path[1]}:{str(raw_key)}",
+                ]
+            return [namespace, str(raw_key)]
+        # [id] form with an implied namespace
+        if name in SCOPE_REF_BY_CHILD_NAMESPACE:
+            implied = SCOPE_REF_BY_CHILD_NAMESPACE[name]
+            return _expand_scope_ref(
+                name,
+                [implied, value[0]],
+                owner_path=owner_path,
+            )
+        return list(value)
+
+    if isinstance(value, str) and value and "." in value:
+        parts = tuple(value.split("."))
+        try:
+            return list(scope_path_to_key(parts))
+        except (ValueError, IndexError):
+            return value
+
+    if isinstance(value, int) and not isinstance(value, bool):
+        if name == "default_user":
+            return ["user", str(value)]
+        if name == "member_event" and owner_path[:1] == ("workspace",):
+            return [
+                "event",
+                server_event_scope_key(str(owner_path[1]), str(value))[1],
+            ]
+
+    return value
 
 
 def _split_node_and_settings(
@@ -58,7 +204,13 @@ def _split_node_and_settings(
 
 
 def _extra_metadata(node_meta: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in node_meta.items() if k not in NODE_META_KEYS}
+    # Node metadata keys in TOML carry a leading underscore; strip it so the
+    # exporter can re-add it without doubling (``_env`` -> ``env``).
+    return {
+        (k[1:] if k.startswith("_") else k): v
+        for k, v in node_meta.items()
+        if k not in NODE_META_KEYS
+    }
 
 
 def _emit_settings(
@@ -74,7 +226,7 @@ def _emit_settings(
                 scope_key=scope_key,
                 scope_path=scope_path,
                 name=name,
-                value=value,
+                value=_expand_scope_ref(name, value, owner_path=scope_path),
                 updated_at=updated_at,
             )
         )
@@ -165,7 +317,11 @@ def build_from_toml(
     global_scope: ScopeKey = ("workspace", "global")
     global_path: ScopePath = ("workspace", "global")
 
-    top_level_table = {k: v for k, v in data.items() if not isinstance(v, dict)}
+    top_level_table = {
+        k: v
+        for k, v in data.items()
+        if isinstance(v, (str, int, float, bool, list)) or k.startswith("_")
+    }
     if top_level_table:
         g_meta, g_settings = _split_node_and_settings(top_level_table)
         bundle.scopes.append(
@@ -226,6 +382,7 @@ def build_from_toml(
             s_meta, s_settings = _split_node_and_settings(cli_section)
             s_key: ScopeKey = ("cli", "default")
             s_path: ScopePath = ("cli",)
+            s_aliases_cfg = s_settings.pop("aliases", None)
             bundle.scopes.append(
                 ScopeRecord(
                     namespace=s_key[0],
@@ -248,6 +405,18 @@ def build_from_toml(
                 )
             )
             _emit_settings(bundle, s_key, s_path, s_settings, s_meta.get("_updated_at"))
+            if isinstance(s_aliases_cfg, dict):
+                for kind_name, entries in s_aliases_cfg.items():
+                    if isinstance(entries, dict):
+                        _emit_alias_table(bundle, s_key, s_path, kind_name, entries)
+
+        # 1b. Top-level [[link]] entries (non-structural links only; the
+        # structural contains/owns_event relations are derived from nesting)
+        _emit_link_entries(bundle, data.get("link"), owner_path=global_path)
+
+    # 1c. Top-level [[membership]] entries (nested memberships are handled
+    # per-section in the workspace/user blocks below)
+    _emit_membership_entries(bundle, data.get("membership"), owner_path=global_path)
 
     # 2. Top-level [aliases.<kind>] or [aliases] file includes
     aliases_section = data.get("aliases")
@@ -305,6 +474,15 @@ def build_from_toml(
                 )
             )
             _emit_settings(bundle, u_key, u_path, u_settings, u_meta.get("_updated_at"))
+            # [user.<id>.aliases.*] is structural, like other alias tables
+            u_aliases_cfg = u_settings.pop("aliases", None)
+            if isinstance(u_aliases_cfg, dict):
+                for kind_name, entries in u_aliases_cfg.items():
+                    if isinstance(entries, dict):
+                        _emit_alias_table(bundle, u_key, u_path, kind_name, entries)
+            _emit_membership_entries(
+                bundle, u_settings.get("membership"), owner_path=u_path
+            )
 
     # 4. [workspace] includes and [workspace.<id>] inline sections
     workspace_section = data.get("workspace")
@@ -343,9 +521,18 @@ def build_from_toml(
                 ws_path = ("workspace", ws_id)
                 ws_meta, ws_settings = _split_node_and_settings(ws_val)
 
-                # Extract nested [workspace.<id>.event.<project_id>] if present
+                # Extract nested sections before treating the rest as settings
+                defaults_cfg = (
+                    ws_settings.pop("defaults", None)
+                    if isinstance(ws_settings.get("defaults"), dict)
+                    else None
+                )
                 events_cfg = ws_settings.pop("event", None)
+                # Alias tables (both [workspace.<id>.aliases.*] and the
+                # generic [workspace.<id>.aliases] form emitted by the
+                # exporter) are structural, not settings
                 ws_aliases_cfg = ws_settings.pop("aliases", None)
+                ws_memberships_cfg = ws_settings.pop("membership", None)
 
                 bundle.scopes.append(
                     ScopeRecord(
@@ -372,6 +559,18 @@ def build_from_toml(
                     bundle, ws_scope, ws_path, ws_settings, ws_meta.get("_updated_at")
                 )
 
+                # [workspace.<id>.defaults] holds plain settings on the
+                # workspace scope, mirroring the root [defaults] section
+                if isinstance(defaults_cfg, dict):
+                    d_meta, d_settings = _split_node_and_settings(defaults_cfg)
+                    _emit_settings(
+                        bundle,
+                        ws_scope,
+                        ws_path,
+                        d_settings,
+                        d_meta.get("_updated_at") or ws_meta.get("_updated_at"),
+                    )
+
                 if isinstance(ws_aliases_cfg, dict):
                     ws_source_rel = _relative_source_path(resolved, root_dir)
                     for kind_name, entries in ws_aliases_cfg.items():
@@ -385,17 +584,22 @@ def build_from_toml(
                                 source_file=ws_source_rel,
                             )
 
+                # Nested [[workspace.<id>.membership]] entries
+                _emit_membership_entries(bundle, ws_memberships_cfg, owner_path=ws_path)
+
                 if isinstance(events_cfg, dict):
-                    for project_id, ev_cfg in events_cfg.items():
+                    for event_id, ev_cfg in events_cfg.items():
                         if not isinstance(ev_cfg, dict):
                             continue
                         ev_meta, ev_settings = _split_node_and_settings(ev_cfg)
-                        ev_key = event_scope_key(ws_id, project_id)
+                        # The section key is the local event id; the iNat
+                        # project id is an ordinary property of the event
+                        ev_key = server_event_scope_key(ws_id, event_id)
                         ev_path: ScopePath = (
                             "workspace",
                             ws_id,
                             "event",
-                            str(project_id),
+                            str(event_id),
                         )
 
                         bundle.scopes.append(
@@ -420,6 +624,7 @@ def build_from_toml(
                             )
                         )
 
+                        inat_project_id = ev_settings.get("inat_project_id")
                         alias_val = ev_settings.pop("alias", None)
                         if alias_val:
                             aliases_list = (
@@ -435,13 +640,25 @@ def build_from_toml(
                                         kind="event",
                                         alias=str(a),
                                         target_id=(
-                                            int(project_id)
-                                            if str(project_id).isdigit()
+                                            int(inat_project_id)
+                                            if _is_int_like(inat_project_id)
                                             else None
                                         ),
                                     )
                                 )
 
+                        ev_memberships_cfg = ev_settings.pop("membership", None)
+                        ev_aliases_cfg2 = ev_settings.pop("aliases", None)
+                        if isinstance(ev_aliases_cfg2, dict):
+                            for kind_name, entries in ev_aliases_cfg2.items():
+                                if isinstance(entries, dict):
+                                    _emit_alias_table(
+                                        bundle,
+                                        ev_key,
+                                        ev_path,
+                                        kind_name,
+                                        entries,
+                                    )
                         _emit_settings(
                             bundle,
                             ev_key,
@@ -449,8 +666,115 @@ def build_from_toml(
                             ev_settings,
                             ev_meta.get("_updated_at"),
                         )
+                        _emit_membership_entries(
+                            bundle, ev_memberships_cfg, owner_path=ev_path
+                        )
 
     return bundle
+
+
+STRUCTURAL_RELATIONS = {"contains", "inherits", "owns_event"}
+
+
+def _ref_value_to_scope_key(value: Any, *, owner_path: ScopePath) -> ScopeKey | None:
+    expanded = _expand_scope_ref("", value, owner_path=owner_path)
+    if (
+        isinstance(expanded, list)
+        and len(expanded) == 2
+        and isinstance(expanded[0], str)
+    ):
+        return (expanded[0], expanded[1])
+    return None
+
+
+def _emit_link_entries(
+    bundle: WorkspaceBundle,
+    raw: Any,
+    *,
+    owner_path: ScopePath,
+) -> None:
+    """Emit non-structural ``[[link]]`` entries (structural ones are derived)."""
+    if raw is None:
+        return
+    entries = raw if isinstance(raw, list) else [raw]
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        source_key = _ref_value_to_scope_key(entry.get("source"), owner_path=owner_path)
+        target_key = _ref_value_to_scope_key(entry.get("target"), owner_path=owner_path)
+        if source_key is None or target_key is None:
+            continue
+        meta = {
+            k: v
+            for k, v in entry.items()
+            if k not in {"source", "target", "relation", "priority"}
+        }
+        bundle.links.append(
+            ScopeLinkRecord(
+                source_scope_key=source_key,
+                target_scope_key=target_key,
+                source_path=scope_key_to_path(source_key),
+                target_path=scope_key_to_path(target_key),
+                relation=str(entry.get("relation") or "inherits"),
+                priority=(
+                    int(entry.get("priority") or 0)
+                    if _is_int_like(entry.get("priority"))
+                    else 0
+                ),
+                metadata=meta,
+            )
+        )
+
+
+def _emit_membership_entries(
+    bundle: WorkspaceBundle,
+    raw: Any,
+    *,
+    owner_path: ScopePath,
+) -> None:
+    """Emit ``[[membership]]`` entries nested under their owning section."""
+    if raw is None:
+        return
+    owner_key = scope_path_to_key(owner_path)
+    entries = raw if isinstance(raw, list) else [raw]
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        member_key = _ref_value_to_scope_key(entry.get("member"), owner_path=owner_path)
+        if member_key is None:
+            continue
+        scope_key = (
+            _ref_value_to_scope_key(
+                entry.get("scope", owner_path), owner_path=owner_path
+            )
+            or owner_key
+        )
+        meta = {
+            k: v
+            for k, v in entry.items()
+            if k
+            not in {
+                "scope",
+                "member",
+                "role",
+                "token",
+                "active",
+                "_created_at",
+                "_updated_at",
+            }
+        }
+        bundle.memberships.append(
+            ScopeMembershipRecord(
+                scope_key=scope_key,
+                member_scope_key=member_key,
+                role=str(entry.get("role") or "member"),
+                token=entry.get("token"),
+                active=bool(entry.get("active", True)),
+                created_at=entry.get("_created_at"),
+                updated_at=entry.get("_updated_at"),
+                metadata=meta,
+            )
+        )
 
 
 def _rebind_workspace_include(

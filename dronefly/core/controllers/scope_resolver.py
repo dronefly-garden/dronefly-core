@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable
-import json
 from pathlib import Path
-import tomllib
 from typing import Any, Optional
 
 import attrs
@@ -25,91 +23,52 @@ class ResolvedValue:
 
 
 class ReadOnlyTomlOverlay:
-    """Read-only configuration seed/override layer loaded from TOML."""
+    """Read-only configuration seed/override layer loaded from TOML.
 
-    def __init__(self, data: Optional[dict[str, Any]] = None) -> None:
-        self._data: dict[str, Any] = data or {}
+    Built on :func:`dronefly.core.workspace.toml_builder.build_from_toml`
+    so the overlay reads exactly the same layout the exporter writes (see
+    docs/tasks/workspace-toml-schema.md in the monorepo).
+    """
+
+    def __init__(self, bundle: Optional[Any] = None) -> None:
+        from dronefly.core.workspace.toml_builder import WorkspaceBundle
+
+        self._bundle: WorkspaceBundle = bundle or WorkspaceBundle()
+        self._settings: dict[tuple[ScopeKey, str], Any] = {}
+        for st in self._bundle.settings:
+            if st.scope_key is not None:
+                self._settings.setdefault((st.scope_key, st.name), st.value)
+        self._aliases: dict[tuple[ScopeKey, str, str], ScopedAliasRecord] = {}
+        for al in self._bundle.aliases:
+            if al.scope_key is not None:
+                self._aliases.setdefault((al.scope_key, al.kind, al.alias), al)
 
     @classmethod
     def from_file(cls, path: Path | str) -> "ReadOnlyTomlOverlay":
         file_path = Path(path)
         if not file_path.exists():
-            return cls({})
-        with file_path.open("rb") as handle:
-            parsed = tomllib.load(handle)
-        return cls(parsed if isinstance(parsed, dict) else {})
+            return cls(None)
+        from dronefly.core.workspace.toml_builder import build_from_toml
+
+        return cls(build_from_toml(file_path))
 
     def get_setting(self, scope: ScopeKey, name: str) -> tuple[bool, Any]:
-        ns, key = scope
-        scopes_section = self._data.get("scopes", {})
-        ns_section = (
-            scopes_section.get(ns, {}) if isinstance(scopes_section, dict) else {}
-        )
-        key_section = ns_section.get(key, {}) if isinstance(ns_section, dict) else {}
-        if isinstance(key_section, dict) and name in key_section:
-            return True, key_section[name]
-
-        global_section = self._data.get("global", {})
-        if (
-            ns == "global"
-            and isinstance(global_section, dict)
-            and name in global_section
-        ):
-            return True, global_section[name]
-
+        key = (scope, name)
+        if key in self._settings:
+            return True, self._settings[key]
+        # Fall back to the global workspace scope for workspace-scoped names
+        if scope != ("workspace", "global"):
+            return self.get_setting(("workspace", "global"), name)
         return False, None
 
     def get_alias(
         self, scope: ScopeKey, kind: str, alias: str
     ) -> Optional[ScopedAliasRecord]:
-        ns, key = scope
-        aliases_section = self._data.get("aliases", {})
-        kind_section = (
-            aliases_section.get(kind, {}) if isinstance(aliases_section, dict) else {}
-        )
-        ns_section = kind_section.get(ns, {}) if isinstance(kind_section, dict) else {}
-        key_section = ns_section.get(key, {}) if isinstance(ns_section, dict) else {}
-        if not isinstance(key_section, dict) or alias not in key_section:
-            return None
-
-        entry = key_section[alias]
-        if isinstance(entry, dict):
-            raw_meta = entry.get("metadata_json") if isinstance(entry, dict) else None
-            if isinstance(raw_meta, str) and raw_meta:
-                meta = json.loads(raw_meta)
-            elif isinstance(raw_meta, dict):
-                meta = dict(raw_meta)
-            else:
-                meta = {}
-            return ScopedAliasRecord(
-                id=0,
-                scope_id=0,
-                kind=kind,
-                alias=alias,
-                target_id=entry.get("target_id"),
-                target_slug=entry.get("target_slug"),
-                metadata=meta,
-            )
-        if isinstance(entry, int):
-            return ScopedAliasRecord(
-                id=0,
-                scope_id=0,
-                kind=kind,
-                alias=alias,
-                target_id=entry,
-                target_slug=None,
-                metadata=None,
-            )
-        if isinstance(entry, str):
-            return ScopedAliasRecord(
-                id=0,
-                scope_id=0,
-                kind=kind,
-                alias=alias,
-                target_id=None,
-                target_slug=entry,
-                metadata=None,
-            )
+        key = (scope, kind, alias)
+        if key in self._aliases:
+            return self._aliases[key]
+        if scope != ("workspace", "global"):
+            return self.get_alias(("workspace", "global"), kind, alias)
         return None
 
 

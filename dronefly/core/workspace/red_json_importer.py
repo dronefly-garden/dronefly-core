@@ -147,28 +147,66 @@ def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
 
         raw_events = guild_cfg.get("event_projects")
         if isinstance(raw_events, dict):
+            event_index = 0
             for event_key, event_cfg in raw_events.items():
                 if not isinstance(event_cfg, dict):
                     continue
+                event_index += 1
                 proj_id = _to_int_or_none(event_cfg.get("project_id"))
+                ev_scope: ScopeKey = ("event", f"{guild_id}:{event_index}")
+                ensure_scope(ev_scope)
+                links.append(
+                    ScopeLinkRecord(
+                        source_scope_key=ws_scope,
+                        target_scope_key=ev_scope,
+                        relation="owns_event",
+                    )
+                )
                 if proj_id is not None:
-                    event_meta: dict[str, Any] = {
-                        "source_file": source_file,
-                        "main": bool(event_cfg.get("main", False)),
-                    }
-                    if "role" in event_cfg:
-                        event_meta["role"] = event_cfg["role"]
-                    if "teams" in event_cfg:
-                        event_meta["teams"] = event_cfg["teams"]
-                    if "emoji" in event_cfg:
-                        event_meta["emoji"] = event_cfg["emoji"]
-                    aliases.append(
-                        ScopedAliasRecord(
-                            kind="event_project",
-                            alias=str(event_key),
+                    settings.append(
+                        ScopedSettingRecord(
+                            name="inat_project_id",
+                            value=proj_id,
+                            scope_key=ev_scope,
+                        )
+                    )
+                settings.append(
+                    ScopedSettingRecord(
+                        name="main",
+                        value=bool(event_cfg.get("main", False)),
+                        scope_key=ev_scope,
+                    )
+                )
+                for portable_key in ("emoji", "role", "teams"):
+                    if (
+                        portable_key in event_cfg
+                        and event_cfg[portable_key] is not None
+                    ):
+                        settings.append(
+                            ScopedSettingRecord(
+                                name=portable_key,
+                                value=event_cfg[portable_key],
+                                scope_key=ev_scope,
+                            )
+                        )
+                aliases.append(
+                    ScopedAliasRecord(
+                        kind="event",
+                        alias=str(event_key),
+                        scope_key=ev_scope,
+                        target_id=proj_id,
+                        metadata={"source_file": source_file},
+                    )
+                )
+                # Schema 5: the workspace's member_event setting replaces the
+                # hardwired "ever" event. The main "ever" event becomes the
+                # workspace's member_event.
+                if str(event_key) == "ever" and bool(event_cfg.get("main", False)):
+                    settings.append(
+                        ScopedSettingRecord(
+                            name="member_event",
+                            value=["event", ev_scope[1]],
                             scope_key=ws_scope,
-                            target_id=proj_id,
-                            metadata=event_meta,
                         )
                     )
 
@@ -195,11 +233,24 @@ def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
 
         if inat_user_id is not None or inat_place_id is not None or known_all:
             ensure_scope(user_scope)
-            profile_meta: dict[str, Any] = {}
+            # 'server' and 'banned' have no user_profiles column in schema v5,
+            # so they are stored as settings on the user scope
             if "server" in user_cfg and user_cfg["server"] is not None:
-                profile_meta["server"] = str(user_cfg["server"])
+                settings.append(
+                    ScopedSettingRecord(
+                        name="server",
+                        value=["workspace", str(user_cfg["server"])],
+                        scope_key=user_scope,
+                    )
+                )
             if user_cfg.get("banned"):
-                profile_meta["banned"] = True
+                settings.append(
+                    ScopedSettingRecord(
+                        name="banned",
+                        value=True,
+                        scope_key=user_scope,
+                    )
+                )
 
             profiles.append(
                 UserProfileRecord(
@@ -208,7 +259,6 @@ def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
                     inat_user_id=inat_user_id,
                     inat_place_id=inat_place_id,
                     known_all=known_all,
-                    metadata=profile_meta,
                 )
             )
             if inat_place_id is not None:

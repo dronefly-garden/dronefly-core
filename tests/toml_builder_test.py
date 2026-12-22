@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sqlite3
+import tomllib
 
 from dronefly.core.workspace.db import connect_sqlite, initialize_schema
 from dronefly.core.workspace.toml_builder import build_from_toml, event_scope_key
+from dronefly.core.workspace.toml_exporter import export_workspace_to_toml_text
 
 
 def _seed_bundle(conn: sqlite3.Connection, bundle) -> None:
@@ -123,6 +125,158 @@ def _seed_bundle(conn: sqlite3.Connection, bundle) -> None:
             )
 
 
+def test_workspace_toml_schema_round_trip(tmp_path: Path) -> None:
+    """TOML -> bundle -> DB -> TOML -> bundle is lossless for the schema spec."""
+    src = tmp_path / "workspace.toml"
+    src.write_text(
+        """
+[defaults]
+default_user = 1
+inat_place_id = 6712
+
+[cli]
+per_page = 20
+
+[user.1]
+inat_user_id = 424242
+inat_place_id = 6789
+lang = "en"
+known_all = true
+
+[aliases.place]
+can = 6712
+
+[workspace.1]
+_label = "Halifax"
+member_event = 1
+
+[workspace.1.defaults]
+inat_place_id = 130864
+
+[workspace.1.aliases.place]
+hfx = 27573
+
+[workspace.1.event.1]
+_label = "ever"
+alias = "ever"
+inat_project_id = 29487
+main = true
+emoji = ["😆"]
+
+[[workspace.1.event.1.membership]]
+member = ["user", 1]
+role = "member"
+""",
+        encoding="utf-8",
+    )
+
+    bundle = build_from_toml(src)
+
+    # member_event expands from the bare local id to the DB scope key
+    assert any(
+        s.scope_key == ("workspace", "1")
+        and s.name == "member_event"
+        and s.value == ["event", "1:1"]
+        for s in bundle.settings
+    )
+    # default_user expands to the user scope key
+    assert any(
+        s.scope_key == ("workspace", "global")
+        and s.name == "default_user"
+        and s.value == ["user", "1"]
+        for s in bundle.settings
+    )
+    # event aliases point at the iNat project id, not the local event id
+    assert any(
+        a.scope_key == ("event", "1:1")
+        and a.kind == "event"
+        and a.alias == "ever"
+        and a.target_id == 29487
+        for a in bundle.aliases
+    )
+    assert any(
+        m.scope_key == ("event", "1:1") and m.member_scope_key == ("user", "1")
+        for m in bundle.memberships
+    )
+    # workspace defaults were merged as plain settings, not a dict setting
+    assert not any(
+        s.scope_key == ("workspace", "1") and s.name == "defaults"
+        for s in bundle.settings
+    )
+    assert any(
+        s.scope_key == ("workspace", "1")
+        and s.name == "inat_place_id"
+        and s.value == 130864
+        for s in bundle.settings
+    )
+
+    conn = connect_sqlite(":memory:")
+    initialize_schema(conn)
+    ctrl_applyBundle(conn, bundle)
+
+    first = export_workspace_to_toml_text(conn)
+    parsed = tomllib.loads(first)
+    assert parsed["workspace"]["1"]["member_event"] == 1
+    # membership member renders as a child-scope reference; "user" is not a
+    # child of the event scope so it uses the dotted path form
+    assert parsed["workspace"]["1"]["event"]["1"]["membership"][0]["member"] == "user.1"
+    assert parsed["workspace"]["1"]["event"]["1"]["inat_project_id"] == 29487
+    # [defaults] merged into the global scope, and [cli] rendered back
+    assert parsed["default_user"] == 1
+    assert parsed["cli"]["per_page"] == 20
+    assert parsed["aliases"]["place"]["can"] == {"id": 6712}
+
+    second = tmp_path / "reexport.toml"
+    second.write_text(first, encoding="utf-8")
+    bundle2 = build_from_toml(second)
+    conn.close()
+
+    assert {
+        (s.scope_key, s.name, json.dumps(s.value, sort_keys=True))
+        for s in bundle2.settings
+    } == {
+        (s.scope_key, s.name, json.dumps(s.value, sort_keys=True))
+        for s in bundle.settings
+    }
+    assert {
+        (a.scope_key, a.kind, a.alias, a.target_id, a.target_slug)
+        for a in bundle2.aliases
+    } == {
+        (a.scope_key, a.kind, a.alias, a.target_id, a.target_slug)
+        for a in bundle.aliases
+    }
+    assert {
+        (m.scope_key, m.member_scope_key, m.role, m.active) for m in bundle2.memberships
+    } == {
+        (m.scope_key, m.member_scope_key, m.role, m.active) for m in bundle.memberships
+    }
+
+
+def ctrl_applyBundle(conn, bundle):  # helper alias kept short for test clarity
+    from dronefly.core.workspace.db import (
+        upsert_alias,
+        upsert_membership,
+        upsert_scope,
+        upsert_setting,
+        upsert_user_profile,
+    )
+
+    for sc in bundle.scopes:
+        upsert_scope(conn, sc)
+    for st in bundle.settings:
+        if st.scope_key is not None:
+            upsert_setting(conn, st)
+    for al in bundle.aliases:
+        if al.scope_key is not None:
+            upsert_alias(conn, al)
+    for prof in bundle.profiles:
+        if prof.user_scope_key is not None:
+            upsert_user_profile(conn, prof)
+    for mem in bundle.memberships:
+        if mem.scope_key is not None and mem.member_scope_key is not None:
+            upsert_membership(conn, mem)
+
+
 def test_build_from_toml_and_seed_sqlite(tmp_path: Path) -> None:
     places_dir = tmp_path / "places"
     places_dir.mkdir()
@@ -156,9 +310,10 @@ def test_build_from_toml_and_seed_sqlite(tmp_path: Path) -> None:
         _label = "iNat Server"
         prefix = "!"
 
-        [workspace.9876543210.event.29487]
+        [workspace.9876543210.event.1]
         _label = "Team Rainbow Lorikeets"
         alias = ["lorikeets", "loris"]
+        inat_project_id = 29487
         active = true
         """,
         encoding="utf-8",
@@ -166,9 +321,10 @@ def test_build_from_toml_and_seed_sqlite(tmp_path: Path) -> None:
 
     bundle = build_from_toml(root_toml)
 
-    # Verify compound server + project event key and aliases
-    ev_key = event_scope_key(9876543210, 29487)
-    assert ev_key == ("event", "9876543210:29487")
+    # Verify compound server + local event key and aliases. The section key
+    # is the local event id, so the DB key is "<server>:<event>".
+    ev_key = event_scope_key(9876543210, 1)
+    assert ev_key == ("event", "9876543210:1")
     assert any(
         sc.namespace == ev_key[0]
         and sc.key == ev_key[1]

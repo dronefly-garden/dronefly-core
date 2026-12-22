@@ -42,12 +42,14 @@ async def test_sqlite_overrides_read_only_toml_and_falls_back_to_default(
     toml_path = tmp_path / "config.toml"
     toml_path.write_text(
         """
-[scopes."discord.guild"."10"]
-lang = "fr"
+[defaults]
 per_page = 20
 
-[aliases.place."discord.guild"."10".blufftrail]
-target_id = 888
+[aliases.place]
+blufftrail = 888
+
+[workspace.10]
+lang = "fr"
 """,
         encoding="utf-8",
     )
@@ -57,7 +59,7 @@ target_id = 888
     ctrl = WorkspaceController(conn)
 
     try:
-        guild = ("discord.guild", "10")
+        guild = ("workspace", "10")
         await ctrl.set_setting(guild, "lang", "en")
 
         resolver = ScopeResolver(
