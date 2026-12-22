@@ -288,7 +288,7 @@ wheels = [
 
 [[package]]
 name = "dronefly-core"
-version = "0.5.4.dev7"
+version = "0.5.4.dev8"
 source = { editable = "." }
 dependencies = [
     { name = "dateparser" },

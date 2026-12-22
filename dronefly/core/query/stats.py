@@ -172,6 +172,10 @@ async def build_user_profile(
         for abbrev, cfg in event_projects.items()
         if cfg.get("main")
     }
+    # Project 0 is the pseudo-project ("ever"): no iNat authority, so it is
+    # never dropped by the observed-by filter below.
+    if not main_projects and "ever" in event_projects:
+        main_projects = {0: ("ever", event_projects["ever"])}
     real_project_ids = [pid for pid in main_projects if pid]
 
     fetched_projects: dict[int, Project] = {}
