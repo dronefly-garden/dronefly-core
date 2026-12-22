@@ -145,14 +145,27 @@ async def build_user_profile(
     *,
     member_event_abbrev: Optional[str] = None,
     member_event_emoji: Optional[str] = None,
+    discord_guild_member=None,
+    project_observed_by_ids=None,
+    projects=None,
 ) -> UserProfile:
-    """Build a workspace-scoped UserProfile for the given user."""
+    """Build a workspace-scoped UserProfile for the given user.
+
+    ``projects`` may carry already-fetched iNat projects, e.g.
+    ``{project_id: Project}``; otherwise main project ids are fetched
+    here. Passing pre-fetched projects lets the computed member check
+    reuse the project already loaded for stats.
+    """
     event_projects = await workspace.get_event_projects() if workspace else {}
-    is_member = (
-        await workspace.is_member(user_ref)
-        if workspace is not None and user_ref is not None
-        else False
-    )
+    if workspace is not None and user_ref is not None:
+        member_kw = {}
+        if discord_guild_member is not None:
+            member_kw["discord_guild_member"] = discord_guild_member
+        if project_observed_by_ids is not None:
+            member_kw["project_observed_by_ids"] = project_observed_by_ids
+        is_member = await workspace.is_member(user_ref, **member_kw)
+    else:
+        is_member = False
 
     main_projects = {
         int(cfg.get("project_id", 0)): (abbrev, cfg)
@@ -162,11 +175,13 @@ async def build_user_profile(
     real_project_ids = [pid for pid in main_projects if pid]
 
     fetched_projects: dict[int, Project] = {}
-    if real_project_ids:
-        projects = await client.projects.user_projects_from_ids(
+    if projects:
+        fetched_projects = {int(pid): p for pid, p in projects.items()}
+    elif real_project_ids:
+        fetched_projects_list = await client.projects.user_projects_from_ids(
             real_project_ids
         ).async_all()
-        fetched_projects = {p.id: p for p in projects}
+        fetched_projects = {p.id: p for p in fetched_projects_list}
 
     project_stats: list[ProjectUserStats] = []
     for project_id, (abbrev, cfg) in main_projects.items():

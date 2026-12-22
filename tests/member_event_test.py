@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from dronefly.core.models.workspace import LayeredWorkspace, ScopeRecord
+from dronefly.core.models.workspace import LayeredWorkspace
 from dronefly.core.workspace.db import connect_sqlite, initialize_schema
 from dronefly.core.workspace.toml_builder import build_from_toml
 
@@ -141,10 +141,12 @@ def test_layered_workspace_event_lookup_ignores_non_event_links(tmp_path: Path) 
 
 
 def test_member_event_resolution_and_membership(tmp_path: Path) -> None:
-    """member_event / is_member resolve through schema v5 membership."""
-    toml_path = tmp_path / "workspace.toml"
-    toml_path.write_text(
-        """
+    """member_event / is_member resolve through computed authority checks."""
+
+    async def scenario():
+        toml_path = tmp_path / "workspace.toml"
+        toml_path.write_text(
+            """
 [workspace.1]
 _label = "Halifax"
 member_event = 1
@@ -154,83 +156,87 @@ alias = "ever"
 inat_project_id = 29487
 main = true
 emoji = ["🦆"]
-
-[[workspace.1.event.1.membership]]
-member = ["user", 1]
-role = "member"
-active = true
 """,
-        encoding="utf-8",
-    )
-    db_path = tmp_path / "state.db"
-    conn = connect_sqlite(str(db_path))
-    initialize_schema(conn)
-    bundle = build_from_toml(toml_path)
-    from dronefly.core.workspace.db import (
-        upsert_alias,
-        upsert_membership,
-        upsert_scope,
-        upsert_setting,
-    )
-
-    for sc in bundle.scopes:
-        upsert_scope(conn, sc)
-    # Ensure the user scope referenced by the membership exists
-    upsert_scope(conn, ScopeRecord(namespace="user", key="1"))
-    for st in bundle.settings:
-        if st.scope_key is not None:
-            upsert_setting(conn, st)
-    for al in bundle.aliases:
-        if al.scope_key is not None:
-            upsert_alias(conn, al)
-    for mem in bundle.memberships:
-        if mem.scope_key is not None and mem.member_scope_key is not None:
-            upsert_membership(conn, mem)
-    conn.close()
-
-    ws = LayeredWorkspace.from_paths(db_path, config_path=toml_path)
-    try:
-        member_key = asyncio.run(ws.member_event(("workspace", "1")))
-        assert member_key == ("event", "1:1")
-
-        abbrev = asyncio.run(ws.member_event_abbrev(("workspace", "1")))
-        assert abbrev == "ever"
-
-        settings = asyncio.run(ws.member_event_settings(("workspace", "1")))
-        assert settings["inat_project_id"] == 29487
-        assert settings["main"] is True
-        assert settings["emoji"] == ["🦆"]
-
-        assert asyncio.run(ws.is_member("#1", scope_key=("workspace", "1"))) is True
-        assert asyncio.run(ws.is_member("#2", scope_key=("workspace", "1"))) is False
-
-        # Inactive memberships do not count
-        asyncio.run(
-            ws.upsert_membership(
-                ("event", "1:1"), ("user", "1"), role="manager", active=True
-            )
+            encoding="utf-8",
         )
-        assert asyncio.run(ws.is_member("1", scope_key=("workspace", "1"))) is True
-        asyncio.run(
-            ws.upsert_membership(
-                ("event", "1:1"), ("user", "2"), role="participant", active=False
+        db_path = tmp_path / "state.db"
+        ws = LayeredWorkspace.from_paths(db_path)
+        try:
+            bundle = build_from_toml(toml_path)
+
+            async def apply(bundle: object) -> None:
+                await ws.apply_bundle(bundle)
+
+            await apply(bundle)
+            await ws.upsert_user_profile(
+                ("user", "1"), inat_user_id=424242, known_all=False
             )
-        )
-        assert asyncio.run(ws.is_member("2", scope_key=("workspace", "1"))) is False
+            await ws.upsert_user_profile(
+                ("user", "2"), inat_user_id=999333, known_all=True
+            )
+            await ws.upsert_membership(("workspace", "1"), ("user", "1"), active=True)
+            await ws.upsert_membership(("workspace", "1"), ("user", "2"), active=True)
 
-        # Resolve-local-user hook maps a Discord id to the local user key
-        def resolve_discord(discord_id):
-            return ("user", "1") if discord_id == 999 else None
+            member_key = await ws.member_event(("workspace", "1"))
+            assert member_key == ("event", "1:1")
+            abbrev = await ws.member_event_abbrev(("workspace", "1"))
+            assert abbrev == "ever"
+            settings = await ws.member_event_settings(("workspace", "1"))
+            assert settings["inat_project_id"] == 29487
+            assert settings["main"] is True
+            assert settings["emoji"] == ["🦆"]
 
-        assert (
-            asyncio.run(
-                ws.is_member(
-                    999,
+            # No stored event membership is consulted. Badge requires:
+            # Discord member AND known_in AND iNat project observed-by.
+            assert (
+                await ws.is_member(
+                    "1",
                     scope_key=("workspace", "1"),
-                    resolve_local_user=resolve_discord,
+                    discord_guild_member=lambda discord_id: True,
+                    project_observed_by_ids=lambda _pid: [424242],
                 )
+                is True
             )
-            is True
-        )
-    finally:
-        ws.close()
+            assert (
+                await ws.is_member(
+                    "1",
+                    scope_key=("workspace", "1"),
+                    discord_guild_member=lambda discord_id: None,
+                    project_observed_by_ids=lambda _pid: [424242],
+                )
+                is False
+            )
+            assert (
+                await ws.is_member(
+                    "1",
+                    scope_key=("workspace", "1"),
+                    discord_guild_member=lambda discord_id: True,
+                    project_observed_by_ids=lambda _pid: [],
+                )
+                is False
+            )
+
+            # known_all alone cannot be used for the computed badge.
+            assert (
+                await ws.is_member(
+                    "2",
+                    scope_key=("workspace", "1"),
+                    discord_guild_member=lambda discord_id: True,
+                    project_observed_by_ids=lambda _pid: [999333],
+                )
+                is True
+            )
+            await ws.remove_membership(("workspace", "1"), ("user", "2"))
+            assert (
+                await ws.is_member(
+                    "2",
+                    scope_key=("workspace", "1"),
+                    discord_guild_member=lambda discord_id: True,
+                    project_observed_by_ids=lambda _pid: [999333],
+                )
+                is False
+            )
+        finally:
+            ws.close()
+
+    asyncio.run(scenario())

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import inspect
 import tomllib
-from typing import TYPE_CHECKING, Any, Iterable, Optional, Union
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Iterable, Optional, Union
 
 from attrs import define, field
 
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
 ScopeKey = tuple[str, str]
 ScopePath = tuple[str, ...]
 MetadataDict = dict[str, Any]
+DiscordGuildMember = Callable[[int], Any]
+ProjectObservedByIds = Callable[[int], Awaitable[Iterable[int]] | Iterable[int]]
 
 
 def parse_scope_key(raw: str) -> ScopeKey:
@@ -195,6 +198,9 @@ class BaseWorkspace:
 
     async def is_member(self, user: Union[str, int]) -> bool:
         """Return True if the given user belongs to this workspace."""
+        raise NotImplementedError
+
+    async def resolve_local_user(self, user_ref: Union[str, int]) -> Optional[ScopeKey]:
         raise NotImplementedError
 
 
@@ -832,7 +838,9 @@ class LayeredWorkspace:
         This is the `member_event` setting on the workspace scope (a
         `["<namespace>", "<key>"]` JSON list in the DB, e.g.
         `["event", "1:1"]`). It replaces the hardwired "ever" event that
-        used to drive the member badge in `UserFormatter`.
+        used to drive the member badge in `UserFormatter`. Only the
+        relationship to the iNat project is stored; membership itself is
+        computed from Discord and iNat at call time (see `is_member`).
         """
         resolved = await self.resolve_setting("member_event", [scope_key])
         value = resolved.value
@@ -874,33 +882,80 @@ class LayeredWorkspace:
         *,
         scope_key: ScopeKey = ("workspace", "global"),
         resolve_local_user=None,
+        discord_guild_member: Optional[DiscordGuildMember] = None,
+        project_observed_by_ids: Optional[ProjectObservedByIds] = None,
     ) -> bool:
-        """Return True if `user_ref` is a full member of the workspace.
+        """Return True if ``user_ref`` is a full workspace member.
 
-        Full membership is an active membership in the workspace's
-        member_event scope. `resolve_local_user(user_ref)` may map a
-        Discord/iNat id to the local user scope key; by default the user
-        ref is resolved via :meth:`resolve_local_user`, which handles
-        Discord objects, `#<id>` local keys, and iNat ids.
+        Membership is computed from the scope relationships and the two
+        authorities, never stored:
+
+        1. Discord resolves the user as a guild member.
+        2. The workspace scope holds a ``known_in`` membership for the
+           user's profile. ``known_all`` alone never confers this badge or
+           permission.
+        3. The workspace's ``member_event`` links to the iNat project whose
+           observed-by set contains the user's iNat id.
+
+        Callers inject the Discord and iNat callbacks so core remains
+        transport-independent.
         """
+        user_scope_key = await self.resolve_local_user(user_ref)
+        if user_scope_key is None:
+            return False
+        # 1. Discord (authority for guild membership).
+        discord_id = getattr(user_ref, "id", user_ref)
+        if discord_guild_member is not None:
+            member = discord_guild_member(int(discord_id))
+            if member is None:
+                return False
+        else:
+            discord_objects = (
+                discord_id
+                if hasattr(discord_id, "id") or isinstance(user_ref, (list, tuple))
+                else None
+            )
+            if discord_objects is None:
+                # Without a Discord callback we cannot assert guild
+                # membership, so the computed criterion fails closed.
+                return False
+
+        # 2. known_in: active membership in this workspace scope.
+        profile = await self._controller.get_user_profile(user_scope_key)
+        if profile is None or profile.inat_user_id is None:
+            return False
+        memberships = await self._controller.list_memberships_for_member(
+            user_scope_key, scope_namespace="workspace"
+        )
+        known_here = any(m.active and m.scope_key == scope_key for m in memberships)
+        if not known_here:
+            return False
+
+        # 3. iNat project membership (authority: iNat).
         member_key = await self.member_event(scope_key)
         if member_key is None:
             return False
-        if resolve_local_user is not None:
-            resolved = resolve_local_user(user_ref)
-            if resolved is None:
-                return False
-            user_scope_key = resolved
-        else:
-            user_scope_key = await self.resolve_local_user(user_ref)
-            if user_scope_key is None:
-                return False
-        record = await self._controller.get_membership(
-            member_key, user_scope_key, role="member"
-        )
-        if record is not None and record.active:
-            return True
-        memberships = await self._controller.list_memberships(
-            member_key, active_only=True
-        )
-        return any(m.member_scope_key == user_scope_key for m in memberships)
+        settings = await self.member_event_settings(scope_key)
+        project_id = settings.get("inat_project_id")
+        if project_id is None and member_key[0] == "event":
+            aliases = await self._controller.list_aliases(member_key, kind="event")
+            if aliases and aliases[0].target_id is not None:
+                project_id = aliases[0].target_id
+        if project_id is None:
+            return False
+        try:
+            project_id = int(project_id)
+        except (TypeError, ValueError):
+            return False
+        if project_id <= 0:
+            return False
+        if project_observed_by_ids is None:
+            return False
+        observed = project_observed_by_ids(project_id)
+        if inspect.isawaitable(observed):
+            observed = await observed
+        try:
+            observed_ids = {int(value) for value in observed}
+        except (TypeError, ValueError):
+            observed_ids = set()
+        return int(profile.inat_user_id) in observed_ids
