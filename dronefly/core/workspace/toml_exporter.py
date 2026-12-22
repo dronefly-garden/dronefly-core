@@ -85,8 +85,16 @@ def export_workspace_to_toml_text(
     conn: sqlite3.Connection,
     *,
     root_scope_key: ScopeKey = ("workspace", "global"),
+    include_channel_scopes: bool = True,
+    include_member_scopes: bool = True,
 ) -> str:
-    """Serialize SQLite Schema v5 workspace state into a TOML document string."""
+    """Serialize SQLite Schema v5 workspace state into a TOML document string.
+
+    ``include_channel_scopes`` / ``include_member_scopes`` control the
+    port-specific opaque namespaces. They are exported by default so a dump
+    is lossless; pass ``False`` to omit them (e.g. for a portable TOML config
+    that must not mention Discord ids).
+    """
     scope_rows = conn.execute("SELECT * FROM scopes ORDER BY id ASC").fetchall()
     scopes_by_id: dict[int, ScopeRecord] = {}
     scopes_by_key: dict[ScopeKey, ScopeRecord] = {}
@@ -261,6 +269,39 @@ def export_workspace_to_toml_text(
                 f"{_format_toml_key(st.name)} = {_format_toml_value(rendered)}"
             )
 
+    def emit_plain_scopes(
+        namespace: str,
+        path_parts: list[str],
+        *,
+        include_aliases: bool,
+    ) -> None:
+        """Emit opaque port-specific scopes ([<namespace>.<key>] sections).
+
+        Core knows nothing about these namespaces; it round-trips their
+        scopes, settings, aliases and memberships verbatim. ``include_aliases``
+        is false for the ``channel`` namespace, whose settings are verbatim
+        Red channel config (a ``places`` style dict would otherwise be
+        mistaken for an alias table on re-import).
+        """
+        for sc in sorted(
+            (s for s in scopes_by_id.values() if s.namespace == namespace),
+            key=lambda s: s.key,
+        ):
+            skey = (sc.namespace, sc.key)
+            try:
+                header = [*path_parts, *scope_key_to_path(skey)[1:]]
+            except ValueError:
+                # Malformed key for a known composite namespace (e.g. a
+                # member key without "<guild>:<user>"); skip rather than
+                # failing the whole export.
+                continue
+            lines.append("")
+            lines.append(_emit_table_header(header))
+            emit_scope_meta_and_settings(sc, skey, scope_key_to_path(skey))
+            if include_aliases:
+                emit_aliases(skey, header)
+            emit_memberships(skey, header, scope_key_to_path(skey))
+
     emit_scope_meta_and_settings(
         scopes_by_key.get(root_scope_key), root_scope_key, ("workspace", "global")
     )
@@ -423,6 +464,12 @@ def export_workspace_to_toml_text(
                 ("workspace", ws.key, "event", ev_id),
             )
 
+    # Port-specific opaque scopes (Discord-owned channel/member prefs)
+    if include_channel_scopes:
+        emit_plain_scopes("channel", ["channel"], include_aliases=False)
+    if include_member_scopes:
+        emit_plain_scopes("member", ["member"], include_aliases=True)
+
     # Non-structural links only; structural contains/owns_event/inherits links
     # are derived from section nesting and would duplicate data
     for link in links:
@@ -452,12 +499,19 @@ def export_workspace_to_toml(
     out_path: str | Path,
     *,
     root_scope_key: ScopeKey = ("workspace", "global"),
+    include_channel_scopes: bool = True,
+    include_member_scopes: bool = True,
 ) -> Path:
     """Write exported TOML workspace state to disk and return the output Path."""
     target = Path(out_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(
-        export_workspace_to_toml_text(conn, root_scope_key=root_scope_key),
+        export_workspace_to_toml_text(
+            conn,
+            root_scope_key=root_scope_key,
+            include_channel_scopes=include_channel_scopes,
+            include_member_scopes=include_member_scopes,
+        ),
         encoding="utf-8",
     )
     return target

@@ -15,6 +15,21 @@ from dronefly.core.workspace.toml_builder import (
     WorkspaceBundle,
 )
 
+# Red sections import verbatim into these scopes. "GLOBAL" is the cog's
+# global settings; "TEXTCHANNEL" is Red's name for the channel section.
+GLOBAL_SCOPE: ScopeKey = ("workspace", "global")
+
+# Keys consumed structurally (aliases / typed conversions) rather than stored
+# verbatim. Anything not listed here is stored as a scoped setting under its
+# Red name, so the import stays lossless even for keys added later.
+_GUILD_STRUCTURAL_KEYS = {"home", "places", "projects", "event_projects"}
+_GUILD_SCOPE_REF_KEYS = {"server"}
+_USER_STRUCTURAL_KEYS = {"home", "inat_user_id", "known_in", "known_all", "lang"}
+_USER_SCOPE_REF_KEYS = {"server"}
+# Bot-owned migration state, not workspace data. The workspace cookie is
+# recorded by the caller that runs the import.
+_GLOBAL_SKIP_KEYS = {"schema_version"}
+
 
 def _to_int_or_none(val: Any) -> int | None:
     if val is None or isinstance(val, bool):
@@ -62,17 +77,27 @@ def resolve_red_inat_settings_path(
 
 
 def _extract_cog_root(raw: dict[str, Any]) -> dict[str, Any]:
-    """Return the cog config root (e.g. '1607') from INatCog settings.json."""
-    if "GUILD" in raw or "USER" in raw:
+    """Return the cog config root (e.g. '1607') from INatCog settings.json.
+
+    The root is identified by any of its sections (GUILD, USER, GLOBAL,
+    TEXTCHANNEL, MEMBER), not just GUILD/USER.
+    """
+    sections = ("GUILD", "USER", "GLOBAL", "TEXTCHANNEL", "MEMBER")
+    if any(name in raw for name in sections):
         return raw
     for value in raw.values():
-        if isinstance(value, dict) and ("GUILD" in value or "USER" in value):
+        if isinstance(value, dict) and any(name in value for name in sections):
             return value
     raise ValueError("Could not locate GUILD/USER section in INatCog settings.json.")
 
 
 def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
-    """Parse GUILD and USER entries from Red INatCog settings.json into a WorkspaceBundle."""
+    """Parse every section of Red INatCog settings.json into a WorkspaceBundle.
+
+    Sections ``GLOBAL``/``GUILD``/``USER``/``TEXTCHANNEL``/``MEMBER`` are all
+    imported. Keys the importer doesn't consume structurally are stored as
+    scoped settings verbatim, so nothing is lost.
+    """
     if not settings_path.is_file():
         raise FileNotFoundError(f"INatCog settings.json not found: {settings_path}")
 
@@ -85,6 +110,9 @@ def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
     root = _extract_cog_root(raw)
     guilds = root.get("GUILD") or {}
     users = root.get("USER") or {}
+    global_cfg = root.get("GLOBAL") or {}
+    channels = root.get("TEXTCHANNEL") or {}
+    members = root.get("MEMBER") or {}
 
     if not isinstance(guilds, dict) or not isinstance(users, dict):
         raise ValueError("Invalid GUILD or USER section in INatCog settings.json.")
@@ -103,11 +131,64 @@ def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
             seen_scopes.add(scope)
             scopes.append(ScopeRecord(namespace=scope[0], key=scope[1]))
 
+    def store_verbatim(
+        scope: ScopeKey, cfg: dict[str, Any], *, structural: set, scope_ref: set
+    ) -> None:
+        """Store every non-structural key as a setting on ``scope``.
+
+        Scope reference keys (``server``) are encoded as ``["workspace", id]``.
+        """
+        ensure_scope(scope)
+        for name, value in cfg.items():
+            if name in structural or name in _GLOBAL_SKIP_KEYS:
+                continue
+            if name in scope_ref:
+                if value is not None:
+                    settings.append(
+                        ScopedSettingRecord(
+                            name=name,
+                            value=["workspace", str(value)],
+                            scope_key=scope,
+                        )
+                    )
+                continue
+            settings.append(
+                ScopedSettingRecord(name=name, value=value, scope_key=scope)
+            )
+
+    # GLOBAL section -> ("workspace", "global"). Red's global `home` is the
+    # default iNat place, which core already names `inat_place_id`.
+    if isinstance(global_cfg, dict) and global_cfg:
+        store_verbatim(
+            GLOBAL_SCOPE,
+            global_cfg,
+            structural=set(),
+            scope_ref=set(),
+        )
+        global_home = _to_int_or_none(global_cfg.get("home"))
+        if global_home is not None:
+            settings.append(
+                ScopedSettingRecord(
+                    name="inat_place_id",
+                    value=global_home,
+                    scope_key=GLOBAL_SCOPE,
+                )
+            )
+
     for guild_id, guild_cfg in guilds.items():
         if not isinstance(guild_cfg, dict):
             continue
         ws_scope: ScopeKey = ("workspace", str(guild_id))
         ensure_scope(ws_scope)
+
+        # Every guild key we don't consume structurally lands on the workspace
+        # scope verbatim (roles, `listen`, `bot_prefixes`, ...).
+        store_verbatim(
+            ws_scope,
+            guild_cfg,
+            structural=_GUILD_STRUCTURAL_KEYS,
+            scope_ref=_GUILD_SCOPE_REF_KEYS,
+        )
 
         home_place_id = _to_int_or_none(guild_cfg.get("home"))
         if home_place_id is not None:
@@ -210,6 +291,37 @@ def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
                         )
                     )
 
+    # TEXTCHANNEL -> ("channel", <channel id>). Red is the authority for the
+    # channel itself; the DB only keeps Dronefly's per-channel prefs.
+    if isinstance(channels, dict):
+        for channel_id, channel_cfg in channels.items():
+            if not isinstance(channel_cfg, dict) or not channel_cfg:
+                continue
+            store_verbatim(
+                ("channel", str(channel_id)),
+                channel_cfg,
+                structural=set(),
+                scope_ref=set(),
+            )
+
+    # MEMBER -> ("member", "<guild id>:<discord user id>"). Red is the
+    # authority for guild membership; this keeps only per-member prefs (e.g.
+    # `auto_respond`). It is distinct from the portable ("user", uid) profile
+    # and from scope_memberships (Dronefly/event membership).
+    if isinstance(members, dict):
+        for guild_id, guild_members in members.items():
+            if not isinstance(guild_members, dict):
+                continue
+            for discord_user_id, member_cfg in guild_members.items():
+                if not isinstance(member_cfg, dict) or not member_cfg:
+                    continue
+                store_verbatim(
+                    ("member", f"{guild_id}:{discord_user_id}"),
+                    member_cfg,
+                    structural=set(),
+                    scope_ref=set(),
+                )
+
     for discord_user_id, user_cfg in users.items():
         if not isinstance(user_cfg, dict) or not user_cfg:
             continue
@@ -220,33 +332,52 @@ def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
         inat_place_id = _to_int_or_none(user_cfg.get("home"))
         inat_user_id = _to_int_or_none(user_cfg.get("inat_user_id"))
         known_all = bool(user_cfg.get("known_all", False))
+        lang = user_cfg.get("lang") or None
 
         raw_known_in = user_cfg.get("known_in")
         known_guild_scopes: list[ScopeKey] = []
+        known_in_dm = False
         if isinstance(raw_known_in, list):
             for gid in raw_known_in:
-                if gid is not None and str(gid) != "0":
-                    ws_scope = ("workspace", str(gid))
-                    ensure_scope(ws_scope)
-                    if ws_scope not in known_guild_scopes:
-                        known_guild_scopes.append(ws_scope)
+                if gid is None:
+                    continue
+                if str(gid) == "0":
+                    # Red's DM marker: the user added themself via DM. It is
+                    # not a workspace, so it becomes a setting instead of a
+                    # membership in a fake ("workspace", "0") scope.
+                    known_in_dm = True
+                    continue
+                ws_scope = ("workspace", str(gid))
+                ensure_scope(ws_scope)
+                if ws_scope not in known_guild_scopes:
+                    known_guild_scopes.append(ws_scope)
 
-        if inat_user_id is not None or inat_place_id is not None or known_all:
+        # Import when the profile has content OR when the user has any other
+        # setting (lang, server, banned, DM marker, ...) so a user with only
+        # e.g. `lang` set is not silently dropped.
+        extra_settings = [
+            name
+            for name in user_cfg
+            if name not in _USER_STRUCTURAL_KEYS and name not in _USER_SCOPE_REF_KEYS
+        ]
+        has_profile = (
+            inat_user_id is not None
+            or inat_place_id is not None
+            or known_all
+            or bool(lang)
+        )
+        if has_profile or extra_settings:
             ensure_scope(user_scope)
-            # 'server' and 'banned' have no user_profiles column in schema v5,
-            # so they are stored as settings on the user scope
-            if "server" in user_cfg and user_cfg["server"] is not None:
+            store_verbatim(
+                user_scope,
+                user_cfg,
+                structural=_USER_STRUCTURAL_KEYS,
+                scope_ref=_USER_SCOPE_REF_KEYS,
+            )
+            if known_in_dm:
                 settings.append(
                     ScopedSettingRecord(
-                        name="server",
-                        value=["workspace", str(user_cfg["server"])],
-                        scope_key=user_scope,
-                    )
-                )
-            if user_cfg.get("banned"):
-                settings.append(
-                    ScopedSettingRecord(
-                        name="banned",
+                        name="known_dm",
                         value=True,
                         scope_key=user_scope,
                     )
@@ -258,6 +389,7 @@ def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
                     user_scope_key=user_scope,
                     inat_user_id=inat_user_id,
                     inat_place_id=inat_place_id,
+                    lang=lang,
                     known_all=known_all,
                 )
             )

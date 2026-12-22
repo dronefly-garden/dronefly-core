@@ -27,6 +27,8 @@ RESERVED_SECTIONS = {
     "aliases",
     "user",
     "workspace",
+    "channel",
+    "member",
     "defaults",
     "cli",
     "link",
@@ -483,6 +485,77 @@ def build_from_toml(
             _emit_membership_entries(
                 bundle, u_settings.get("membership"), owner_path=u_path
             )
+
+    # 3b. [channel.<id>] / [member.<guild id>.<user id>] sections
+    #
+    # Port-specific namespaces are opaque to core: every non-meta key in these
+    # sections becomes a scoped setting verbatim. Discord (not Dronefly) is
+    # the authority for whether the channel/member exists, so callers must
+    # re-validate against Discord before acting on them.
+    channels_section = data.get("channel")
+    if isinstance(channels_section, dict):
+        for channel_id, channel_cfg in channels_section.items():
+            if not isinstance(channel_cfg, dict):
+                continue
+            c_meta, c_settings = _split_node_and_settings(channel_cfg)
+            c_key: ScopeKey = ("channel", str(channel_id))
+            c_path: ScopePath = ("channel", str(channel_id))
+            bundle.scopes.append(
+                ScopeRecord(
+                    namespace="channel",
+                    key=str(channel_id),
+                    label=c_meta.get("_label"),
+                    path=c_path,
+                    parent_scope_key=global_scope,
+                    created_at=c_meta.get("_created_at"),
+                    updated_at=c_meta.get("_updated_at"),
+                    metadata=_extra_metadata(c_meta),
+                )
+            )
+            _emit_settings(bundle, c_key, c_path, c_settings, c_meta.get("_updated_at"))
+            c_aliases_cfg = c_settings.pop("aliases", None)
+            if isinstance(c_aliases_cfg, dict):
+                for kind_name, entries in c_aliases_cfg.items():
+                    if isinstance(entries, dict):
+                        _emit_alias_table(bundle, c_key, c_path, kind_name, entries)
+            _emit_membership_entries(
+                bundle, c_settings.get("membership"), owner_path=c_path
+            )
+
+    members_section = data.get("member")
+    if isinstance(members_section, dict):
+        for guild_id, guild_members in members_section.items():
+            if not isinstance(guild_members, dict):
+                continue
+            for discord_user_id, member_cfg in guild_members.items():
+                if not isinstance(member_cfg, dict):
+                    continue
+                m_meta, m_settings = _split_node_and_settings(member_cfg)
+                m_key: ScopeKey = ("member", f"{guild_id}:{discord_user_id}")
+                m_path: ScopePath = ("member", str(guild_id), str(discord_user_id))
+                bundle.scopes.append(
+                    ScopeRecord(
+                        namespace="member",
+                        key=m_key[1],
+                        label=m_meta.get("_label"),
+                        path=m_path,
+                        parent_scope_key=global_scope,
+                        created_at=m_meta.get("_created_at"),
+                        updated_at=m_meta.get("_updated_at"),
+                        metadata=_extra_metadata(m_meta),
+                    )
+                )
+                _emit_settings(
+                    bundle, m_key, m_path, m_settings, m_meta.get("_updated_at")
+                )
+                m_aliases_cfg = m_settings.pop("aliases", None)
+                if isinstance(m_aliases_cfg, dict):
+                    for kind_name, entries in m_aliases_cfg.items():
+                        if isinstance(entries, dict):
+                            _emit_alias_table(bundle, m_key, m_path, kind_name, entries)
+                _emit_membership_entries(
+                    bundle, m_settings.get("membership"), owner_path=m_path
+                )
 
     # 4. [workspace] includes and [workspace.<id>] inline sections
     workspace_section = data.get("workspace")

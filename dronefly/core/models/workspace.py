@@ -38,6 +38,11 @@ def scope_path_to_key(path: ScopePath) -> ScopeKey:
     ``(workspace, <id>)`` and ``(workspace, <id>, event, <local event id>)``.
     Nested event scopes use the DB key ``<workspace id>:<local event id>``,
     e.g. ``(event, "1:1")``.
+
+    Port-specific namespaces are opaque to core and follow the same
+    composite-key convention: ``(channel, <channel id>)`` and
+    ``(member, <guild id>, <discord user id>)``, the latter stored as the DB
+    key ``"<guild id>:<discord user id>"``.
     """
     if not path:
         raise ValueError("Empty scope path")
@@ -47,6 +52,10 @@ def scope_path_to_key(path: ScopePath) -> ScopeKey:
         return ("workspace", str(path[1]))
     if path[0] == "workspace" and len(path) == 4 and path[2] == "event":
         return ("event", f"{path[1]}:{path[3]}")
+    if path[0] == "channel" and len(path) == 2:
+        return ("channel", str(path[1]))
+    if path[0] == "member" and len(path) == 3:
+        return ("member", f"{path[1]}:{path[2]}")
     if path[0] == "cli" and len(path) == 1:
         return ("cli", "default")
     raise ValueError(f"Unrecognized scope path: {path!r}")
@@ -59,6 +68,11 @@ def scope_key_to_path(scope_key: ScopeKey) -> ScopePath:
         return ("workspace", str(key))
     if namespace == "user":
         return ("user", str(key))
+    if namespace == "channel":
+        return ("channel", str(key))
+    if namespace == "member" and ":" in key:
+        guild_id, discord_user_id = key.split(":", 1)
+        return ("member", guild_id, discord_user_id)
     if namespace == "cli" and key == "default":
         return ("cli",)
     if namespace == "event" and ":" in key:
