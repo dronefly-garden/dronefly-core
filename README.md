@@ -4,6 +4,14 @@ This is an incomplete rewrite of [Dronefly](https://dronefly.readthedocs.io)
 Discord bot's core components. We're not yet making version guarantees until
 it is more usable.
 
+## Workspace storage (schema v5)
+
+Runtime state lives in a SQLite workspace DB (`~/.local/share/dronefly-core/workspace.db` by
+default, or `workspace-<instance>.db`), implemented by `dronefly/core/workspace/db.py` and
+`WorkspaceController`. `config.toml` is a human-authored, read-only seed/overlay: runtime mutations
+are never written back to it. `LayeredWorkspace` is the writable contract; `Workspace` /
+`CoreConfigWorkspace` remain the read-only TOML model.
+
 # Related packages
 
 ## Dronefly command-line client
