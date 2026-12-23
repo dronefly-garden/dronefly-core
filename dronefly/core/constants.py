@@ -24,7 +24,12 @@ USER_DATA_PATH = Path(user_data_dir()) / "dronefly-core"
 # but kept in a human-writable format for ease of use.
 CONFIG_PATH = USER_DATA_PATH / "config.toml"
 
-WORKSPACE_DB_PATH = USER_DATA_PATH / "workspace.db"
+WORKSPACE_DB_NAME = "workspace.db"
+# Standalone default, used by `dronefly-cli` and read-only tooling. The Red bot
+# deliberately keeps its DB inside the cog's Red data dir instead
+# (`data/<instance>/cogs/INatCog/workspace.db`) so that Red's own
+# `redbot-setup backup` covers it and every instance owns a separate database.
+WORKSPACE_DB_PATH = USER_DATA_PATH / WORKSPACE_DB_NAME
 RATELIMIT_FILE = USER_DATA_PATH / "ratelimit.db"
 RATELIMIT_LOCK_FILE = USER_DATA_PATH / "ratelimit.lock"
 CACHE_FILE = USER_DATA_PATH / "api_requests.db"

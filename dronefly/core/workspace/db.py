@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sqlite3
 
+from ..constants import WORKSPACE_DB_NAME
 from ..models.workspace import (
     ScopeKey,
     ScopeLinkRecord,
@@ -17,6 +18,24 @@ from ..models.workspace import (
 )
 
 SCHEMA_VERSION = 5
+
+
+class SchemaVersionError(RuntimeError):
+    """Raised when a database was written by a newer schema version.
+
+    Refusing is deliberate: an older build cannot know how to read (let alone
+    write) higher-version data, so continuing would silently corrupt it.
+    """
+
+
+def workspace_db_path(data_dir: str | Path) -> Path:
+    """Return the workspace DB path inside a caller-supplied data directory.
+
+    The Red bot passes its cog data dir, which keeps the file inside the
+    instance's Red data (and therefore inside `redbot-setup backup`) and gives
+    every instance its own database. Standalone tools use `WORKSPACE_DB_PATH`.
+    """
+    return Path(data_dir) / WORKSPACE_DB_NAME
 
 
 def utcnow_iso() -> str:
@@ -165,8 +184,34 @@ def connect_sqlite(db_path: str | Path, *, timeout: float = 30.0) -> sqlite3.Con
     return conn
 
 
+def _read_schema_version(conn: sqlite3.Connection) -> int | None:
+    """Return the stored schema version, or None if the database is empty."""
+    try:
+        row = conn.execute(
+            "SELECT schema_version FROM schema_meta WHERE id = 1"
+        ).fetchone()
+    except sqlite3.OperationalError:
+        # No schema_meta table yet: a fresh database.
+        return None
+    return int(row["schema_version"]) if row is not None else None
+
+
 def initialize_schema(conn: sqlite3.Connection) -> int:
-    """Apply Schema v5 DDL and ensure schema_meta is initialized."""
+    """Apply Schema v5 DDL and ensure schema_meta is initialized.
+
+    Raises:
+        SchemaVersionError: the database was written by a newer schema version.
+            Checked before any DDL runs so an old build never touches a newer
+            database.
+    """
+    found = _read_schema_version(conn)
+    if found is not None and found > SCHEMA_VERSION:
+        raise SchemaVersionError(
+            f"workspace database uses schema v{found}, but this build supports "
+            f"up to v{SCHEMA_VERSION}; upgrade dronefly-core (or restore a "
+            "backup made by a matching version)"
+        )
+
     with conn:
         conn.executescript(SCHEMA_V5_SQL)
         row = conn.execute(
