@@ -1,4 +1,5 @@
 """Tests for NaturalParser."""
+
 # pylint: disable=missing-class-docstring, no-self-use, missing-function-docstring
 # pylint: disable=redefined-outer-name
 import re

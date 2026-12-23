@@ -72,9 +72,11 @@ def match_pat(taxon: Taxon, pat, scientific_name=False, locale=None):
     return NameMatch(
         re.search(pat, taxon.matched_term),
         re.search(pat, taxon.name),
-        re.search(pat, taxon.preferred_common_name)
-        if taxon.preferred_common_name
-        else None,
+        (
+            re.search(pat, taxon.preferred_common_name)
+            if taxon.preferred_common_name
+            else None
+        ),
     )
 
 

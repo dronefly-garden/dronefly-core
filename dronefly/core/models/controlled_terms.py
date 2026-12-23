@@ -1,4 +1,5 @@
 """Module to handle controlled terms."""
+
 import re
 from typing import List, NamedTuple, Union
 

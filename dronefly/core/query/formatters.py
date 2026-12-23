@@ -36,7 +36,7 @@ async def get_query_count_formatter(client, query_response):
     counts_page = None
     count = await get_query_count(client, query_response)
     # adds first count from the query to the first page
-    (counts_formatter, counts_page) = await get_query_counts_formatter(
+    counts_formatter, counts_page = await get_query_counts_formatter(
         client, query_response, count
     )
     formatter_params["counts_formatter"] = counts_formatter
@@ -71,7 +71,7 @@ async def get_query_taxon_formatter(client, query_response, **formatter_params):
         count = await get_query_count(client, query_response)
         if count:
             # adds first count from the query to the first page
-            (counts_formatter, counts_page) = await get_query_counts_formatter(
+            counts_formatter, counts_page = await get_query_counts_formatter(
                 client, query_response, count
             )
             _formatter_params["counts_formatter"] = counts_formatter

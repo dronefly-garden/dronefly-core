@@ -1,4 +1,5 @@
 """Unixlike argument parser module."""
+
 import argparse
 import re
 from typing import Optional

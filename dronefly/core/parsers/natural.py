@@ -1,4 +1,5 @@
 """Natural language argument parser module."""
+
 import re
 import shlex
 
@@ -46,7 +47,7 @@ class NaturalParser(UnixlikeParser):
 
             _expanded_tokens = [*expanded_tokens]
             tok = _expanded_tokens.pop()  # i.e. remove macro token to expand it
-            (_params, _opts) = parse_macro(tok, GROUP_MACROS, params, opts)
+            _params, _opts = parse_macro(tok, GROUP_MACROS, params, opts)
             _expanded_tokens.pop()  # i.e. remove --of token
             return (True, _params, _opts, _expanded_tokens)
 
@@ -134,7 +135,7 @@ class NaturalParser(UnixlikeParser):
                     tok_parsed = True
             if not is_unix_arg:
                 if not suppress_macro:
-                    (params, opts) = parse_macro(tok, MACROS, params, opts)
+                    params, opts = parse_macro(tok, MACROS, params, opts)
                     if tok in MACROS:
                         tok_parsed = True
                 # If it's an ordinary word token appearing before all other args,
@@ -152,7 +153,7 @@ class NaturalParser(UnixlikeParser):
                     if group_tok_count == 1:
                         # Parse the last token as a potential group:
                         last_tok = expanded_tokens[-1]
-                        (has_group, params, opts, expanded_tokens) = parse_group(
+                        has_group, params, opts, expanded_tokens = parse_group(
                             last_tok,
                             GROUP_MACROS,
                             params,
@@ -186,7 +187,7 @@ class NaturalParser(UnixlikeParser):
         # Finish group macro parsing when the query end is reached:
         if parsing_groups and group_tok_count == 1:
             last_tok = expanded_tokens[-1]
-            (has_group, params, opts, expanded_tokens) = parse_group(
+            has_group, params, opts, expanded_tokens = parse_group(
                 last_tok,
                 GROUP_MACROS,
                 params,

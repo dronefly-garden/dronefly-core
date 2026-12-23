@@ -22,7 +22,6 @@ from ..formatters import TaxonListFormatter
 from ..query import QueryResponse
 from ..utils import included_ranks, lifelists_url_from_query_response
 
-
 p = inflect.engine()
 p.defnoun("phylum", "phyla")
 p.defnoun("subphylum", "subphyla")
@@ -227,7 +226,7 @@ def filter_taxon_list(
             taxon_list, per_rank, _root_taxon_id, sort_by, order
         )
     else:
-        (ranks_description, ranks_to_count) = _get_normalized_ranks(per_rank)
+        ranks_description, ranks_to_count = _get_normalized_ranks(per_rank)
         generate_taxa = taxa_per_rank(
             taxon_list, ranks_to_count, root_taxon_id, sort_by, order
         )
@@ -351,7 +350,10 @@ class TaxonListSource(ListPageSource):
         self.sort_by = sort_by
         self.order = order
         self._entries = entries
-        (_entries, self.meta,) = filter_taxon_list(
+        (
+            _entries,
+            self.meta,
+        ) = filter_taxon_list(
             self._entries,
             self.per_rank,
             self.query_response.taxon,

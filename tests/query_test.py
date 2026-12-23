@@ -1,4 +1,5 @@
 """Tests for query module."""
+
 from datetime import datetime
 
 from dronefly.core.query.query import Query, QueryResponse, TaxonQuery

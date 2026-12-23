@@ -1,4 +1,5 @@
 """Test INatAPI."""
+
 import pytest
 from dronefly.core.clients.inat import iNatClient
 
