@@ -17,6 +17,8 @@ dependencies = [
     "pyinaturalist>=1.0.0.dev3",
     "requests>=2.34.2",
     "dateparser>=1.1.1,<2",
+    # Above Red's pin (==3.16.1) deliberately: 3.16.1 carries CVEs fixed in 4.3.0.
+    # Recorded as a divergence in dronefly-monorepo/deps-allowlist.toml.
     "filelock>=4.3.2,<5",
     "inflect>=5.3.0,<6",
     "html2markdown>=0.1.7,<0.2",
