@@ -76,19 +76,34 @@ def resolve_red_inat_settings_path(
     return data_path / cogs_append / "INatCog" / "settings.json"
 
 
+_COG_SECTIONS = ("GUILD", "USER", "GLOBAL", "TEXTCHANNEL", "MEMBER")
+
+
+def _is_unconfigured(raw: dict[str, Any]) -> bool:
+    """True when Red has stored nothing for the cog yet.
+
+    Red's JSON driver creates a new cog's settings.json as ``{}`` (or, once the
+    cog's identifier key exists, ``{"1607": {}}``). That is a fresh install, not
+    a malformed file, so it must not be reported as an error.
+    """
+    return all(isinstance(value, dict) and not value for value in raw.values())
+
+
 def _extract_cog_root(raw: dict[str, Any]) -> dict[str, Any]:
     """Return the cog config root (e.g. '1607') from INatCog settings.json.
 
     The root is identified by any of its sections (GUILD, USER, GLOBAL,
     TEXTCHANNEL, MEMBER), not just GUILD/USER.
     """
-    sections = ("GUILD", "USER", "GLOBAL", "TEXTCHANNEL", "MEMBER")
-    if any(name in raw for name in sections):
+    if any(name in raw for name in _COG_SECTIONS):
         return raw
     for value in raw.values():
-        if isinstance(value, dict) and any(name in value for name in sections):
+        if isinstance(value, dict) and any(name in value for name in _COG_SECTIONS):
             return value
-    raise ValueError("Could not locate GUILD/USER section in INatCog settings.json.")
+    raise ValueError(
+        "Could not locate any of the "
+        f"{'/'.join(_COG_SECTIONS)} sections in INatCog settings.json."
+    )
 
 
 def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
@@ -97,6 +112,10 @@ def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
     Sections ``GLOBAL``/``GUILD``/``USER``/``TEXTCHANNEL``/``MEMBER`` are all
     imported. Keys the importer doesn't consume structurally are stored as
     scoped settings verbatim, so nothing is lost.
+
+    A file with no configuration at all (``{}``, as Red writes for a cog that
+    has never stored anything) yields an empty bundle. A non-empty file with no
+    recognizable section is still an error.
     """
     if not settings_path.is_file():
         raise FileNotFoundError(f"INatCog settings.json not found: {settings_path}")
@@ -106,6 +125,9 @@ def build_from_red_settings_json(settings_path: Path) -> WorkspaceBundle:
         raise ValueError(
             "Invalid INatCog settings.json: expected top-level JSON object."
         )
+
+    if _is_unconfigured(raw):
+        return WorkspaceBundle()
 
     root = _extract_cog_root(raw)
     guilds = root.get("GUILD") or {}
