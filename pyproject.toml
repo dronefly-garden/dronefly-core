@@ -49,6 +49,12 @@ extend-ignore = "E203"
 
 [tool.uv]
 default-groups = "all"
+constraint-dependencies = [
+    "certifi>=2026.10.18",
+    "cryptography>=50.0.0",
+    "urllib3>=2.8.0",
+    "virtualenv>=21.14.9",
+]
 
 [tool.uv.build-backend]
 module-name = ["dronefly.core"]
