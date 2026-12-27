@@ -38,7 +38,7 @@ RESERVED_SECTIONS = {
 # Setting names whose values are Dronefly scope references rather than plain
 # data. These expand to a JSON-safe ``["<namespace>", "<key>"]`` list in the
 # database so that import/export is symmetric (see
-# docs/tasks/workspace-toml-schema.md in the monorepo). The single element
+# docs/workspace-toml-schema.md). The single element
 # form is accepted when the name already implies the namespace, e.g.
 # ``default_user = 1`` and ``member_event = 1``.
 SCOPE_REF_BY_CHILD_NAMESPACE: dict[str, str] = {

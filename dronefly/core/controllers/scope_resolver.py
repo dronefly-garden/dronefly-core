@@ -27,7 +27,7 @@ class ReadOnlyTomlOverlay:
 
     Built on :func:`dronefly.core.workspace.toml_builder.build_from_toml`
     so the overlay reads exactly the same layout the exporter writes (see
-    docs/tasks/workspace-toml-schema.md in the monorepo).
+    docs/workspace-toml-schema.md).
     """
 
     def __init__(self, bundle: Optional[Any] = None) -> None:

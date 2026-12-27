@@ -36,8 +36,8 @@ def parse_scope_key(raw: str) -> ScopeKey:
 def scope_path_to_key(path: ScopePath) -> ScopeKey:
     """Build a ScopeKey from a TOML dotted path.
 
-    Workspace TOML paths (see ``docs/tasks/workspace-toml-schema.md`` in the
-    monorepo) are: ``(workspace, global)``, ``(cli,)``, ``(user, <id>)``,
+    Workspace TOML paths (see ``docs/workspace-toml-schema.md``) are:
+    ``(workspace, global)``, ``(cli,)``, ``(user, <id>)``,
     ``(workspace, <id>)`` and ``(workspace, <id>, event, <local event id>)``.
     Nested event scopes use the DB key ``<workspace id>:<local event id>``,
     e.g. ``(event, "1:1")``.
