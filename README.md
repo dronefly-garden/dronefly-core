@@ -1,5 +1,8 @@
 # Dronefly core
 
+Part of the [Dronefly Project](https://github.com/dronefly-garden), developed and
+maintained by the Dronefly Project team.
+
 This is an incomplete rewrite of [Dronefly](https://dronefly.readthedocs.io)
 Discord bot's core components. We're not yet making version guarantees until
 it is more usable.

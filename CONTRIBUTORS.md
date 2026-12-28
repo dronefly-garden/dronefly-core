@@ -1,7 +1,10 @@
 # Dronefly-core contributors
 
+Dronefly core is part of the Dronefly Project, developed and maintained by the
+Dronefly Project team. These are the people who have contributed to it:
+
 - **[Ben Armstrong](https://github.com/synrg)**
-    - Author and maintainer.
+    - Project founder and lead maintainer.
     - Most features & development.
     
 - **[Danny (Rapptz)](https://github.com/rapptz)**

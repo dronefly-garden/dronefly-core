@@ -165,7 +165,7 @@ Some notes on what the `Query` object should contain from the parsed query langu
 
 ## Mapping a URL back to a Query
 
-One thing I've always wanted is the ability to recognize an observation URL pasted into chat, analyze it, and come up with an equivalent query in our query language: 
+One long-standing goal is the ability to recognize an observation URL pasted into chat, analyze it, and come up with an equivalent query in our query language:
 
 - id# -> scientific name
 	+ disambiguate when more than 1: 'in plantae', 'in animalia'
