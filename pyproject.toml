@@ -6,6 +6,10 @@ authors = [{ name = "Ben Armstrong", email = "synrg@debian.org" }]
 requires-python = ">=3.11.5,<3.15"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
+# PEP 639: ship the licence text in dist-info/licenses/. uv_build does not
+# glob it by default, so without this line a published wheel carries the
+# expression and no text.
+license-files = ["LICENSE"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -13,19 +17,31 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
 ]
+# attrs and platformdirs are imported directly by dronefly.core; until 0.7 they
+# arrived only transitively via pyinaturalist, so they were declared late (floors
+# match Red's pins). The filelock floor is above Red's pin (==3.16.1) deliberately:
+# 3.16.1 carries CVEs fixed in 4.3.0, recorded as a divergence in
+# dronefly-monorepo/deps-allowlist.toml. Keep this list in step with
+# dronefly/scripts/update_dev_deps.py BASE_DEPS, which rewrites it (and drops
+# inline comments), so notes belong here rather than beside a requirement.
 dependencies = [
     "pyinaturalist>=1.0.0.dev3",
     "requests>=2.34.2",
+    "attrs>=26.1.0,<27",
     "dateparser>=1.1.1,<2",
-    # Above Red's pin (==3.16.1) deliberately: 3.16.1 carries CVEs fixed in 4.3.0.
-    # Recorded as a divergence in dronefly-monorepo/deps-allowlist.toml.
     "filelock>=4.3.2,<5",
     "inflect>=5.3.0,<6",
     "html2markdown>=0.1.7,<0.2",
+    "platformdirs>=4.14.10,<5",
     "rich>=13.4",
     "soupsieve>=4.1.3",
     "tomlkit>=0.15.3",
 ]
+
+[project.urls]
+Homepage = "https://dronefly.readthedocs.io"
+Source = "https://github.com/dronefly-garden/dronefly-core"
+Issues = "https://github.com/dronefly-garden/dronefly-core/issues"
 
 [tool.bandit]
 exclude_dirs = ["tests"]
