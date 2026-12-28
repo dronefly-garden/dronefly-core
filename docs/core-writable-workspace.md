@@ -291,10 +291,6 @@ prejudice that move: `WorkspaceController` is the seam a client would slot into.
   `member_event` (today badges are strictly per workspace and only one workspace has one).
 - **Optional participant indicator:** a badge meaning "in the member-event iNat project" without the
   Discord/`known_in` gates, kept separate from `is_member` (which grants write permissions).
-- **Tooling (narrowed 2026-12-27):** the `pre-commit` wrapper shebang is fine now (hooks run).
-  Still left: the stale per-repo `.venv` directories (`dronefly/.venv` 715M, plus `cli`,
-  `core`, `discord`, `miner`, `doc`) and the loose `~/work/dronefly.db*` files - the
-  monorepo `.venv` is the only environment in use.
 
 ## Risks / Open Questions
 - ~~Async vs. Sync SQLAlchemy~~ **Resolved 2026-12-22:** stdlib `sqlite3` behind
