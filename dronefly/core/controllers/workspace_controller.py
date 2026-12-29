@@ -982,6 +982,73 @@ class WorkspaceController:
             scope_namespace=scope_namespace,
         )
 
+    # --- Message Interactions (ephemeral Discord cache) ---
+
+    def _get_interaction_sync(self, message_key: str) -> Optional[dict[str, Any]]:
+        row = self._conn.execute(
+            "SELECT embed_json FROM message_interactions WHERE message_key = ?",
+            (message_key,),
+        ).fetchone()
+        return json.loads(row["embed_json"]) if row is not None else None
+
+    async def get_interaction(self, message_key: str) -> Optional[dict[str, Any]]:
+        """Return the cached embed payload for a message, if any."""
+        return await self._run(self._get_interaction_sync, message_key)
+
+    def _set_interaction_sync(self, message_key: str, embed: dict[str, Any]) -> None:
+        now = utcnow_iso()
+        embed_json = json.dumps(embed)
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO message_interactions (
+                    message_key, embed_json, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (message_key) DO UPDATE SET
+                    embed_json = excluded.embed_json,
+                    updated_at = excluded.updated_at
+                """,
+                (message_key, embed_json, now, now),
+            )
+
+    async def set_interaction(self, message_key: str, embed: dict[str, Any]) -> None:
+        """Insert or update the cached embed payload for a message."""
+        await self._run(self._set_interaction_sync, message_key, embed)
+
+    def _list_interactions_sync(self) -> dict[str, dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT message_key, embed_json FROM message_interactions"
+        ).fetchall()
+        return {row["message_key"]: json.loads(row["embed_json"]) for row in rows}
+
+    async def list_interactions(self) -> dict[str, dict[str, Any]]:
+        """Return all cached message interaction payloads keyed by message key."""
+        return await self._run(self._list_interactions_sync)
+
+    def _delete_interaction_sync(self, message_key: str) -> bool:
+        with self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM message_interactions WHERE message_key = ?",
+                (message_key,),
+            )
+            return (cur.rowcount or 0) > 0
+
+    async def delete_interaction(self, message_key: str) -> bool:
+        """Delete a cached message interaction; returns True if a row was removed."""
+        return await self._run(self._delete_interaction_sync, message_key)
+
+    def _prune_interactions_sync(self, before: str) -> int:
+        with self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM message_interactions WHERE updated_at < ?", (before,)
+            )
+            return cur.rowcount or 0
+
+    async def prune_interactions(self, before: str) -> int:
+        """Delete cached interactions last updated before the ISO-8601 timestamp."""
+        return await self._run(self._prune_interactions_sync, before)
+
     # --- Workspace Bundles ---
 
     def _apply_bundle_sync(self, bundle: Any) -> None:

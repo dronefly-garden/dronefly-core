@@ -110,3 +110,33 @@ async def test_settings_aliases_links_and_memberships(
     assert mem.active is True
     assert await controller.remove_membership(guild, user, role="member") == 1
     assert await controller.get_membership(guild, user, role="member") is None
+
+
+@pytest.mark.asyncio
+async def test_message_interaction_persistence_and_pruning(tmp_path) -> None:
+    db_path = tmp_path / "workspace.db"
+    embed = {"title": "Taxon", "description": "in:\nAnimalia"}
+    ctrl = WorkspaceController.from_path(str(db_path))
+    try:
+        assert await ctrl.get_interaction("1-2-3") is None
+        await ctrl.set_interaction("1-2-3", embed)
+        await ctrl.set_interaction("2-3", {"description": "dm embed"})
+        assert await ctrl.get_interaction("1-2-3") == embed
+        assert await ctrl.list_interactions() == {
+            "1-2-3": embed,
+            "2-3": {"description": "dm embed"},
+        }
+        assert await ctrl.delete_interaction("2-3") is True
+        assert await ctrl.delete_interaction("2-3") is False
+    finally:
+        ctrl.close()
+
+    # The cache survives reopening the DB (a cog reload).
+    ctrl = WorkspaceController.from_path(str(db_path))
+    try:
+        assert await ctrl.get_interaction("1-2-3") == embed
+        assert await ctrl.prune_interactions("2000-01-01T00:00:00+00:00") == 0
+        assert await ctrl.prune_interactions("9999-01-01T00:00:00+00:00") == 1
+        assert await ctrl.list_interactions() == {}
+    finally:
+        ctrl.close()
