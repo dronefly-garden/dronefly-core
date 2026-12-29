@@ -443,6 +443,31 @@ class LayeredWorkspace:
     async def list_settings(self, scope_key: ScopeKey) -> list[ScopedSettingRecord]:
         return await self._controller.list_settings(scope_key)
 
+    # --- Menu Sessions (posted menu state across restarts) ---
+
+    async def get_menu_session(self, message_key: str) -> Optional[dict[str, Any]]:
+        return await self._controller.get_menu_session(message_key)
+
+    async def set_menu_session(
+        self,
+        message_key: str,
+        menu_kind: str,
+        state: dict[str, Any],
+        expires_at: str,
+    ) -> None:
+        await self._controller.set_menu_session(
+            message_key, menu_kind, state, expires_at
+        )
+
+    async def list_menu_sessions(self) -> dict[str, dict[str, Any]]:
+        return await self._controller.list_menu_sessions()
+
+    async def delete_menu_session(self, message_key: str) -> bool:
+        return await self._controller.delete_menu_session(message_key)
+
+    async def prune_menu_sessions(self, before: str) -> int:
+        return await self._controller.prune_menu_sessions(before)
+
     # --- Aliases (Resolve + Write/Delete) ---
 
     async def resolve_alias(

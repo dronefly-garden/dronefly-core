@@ -110,3 +110,34 @@ async def test_settings_aliases_links_and_memberships(
     assert mem.active is True
     assert await controller.remove_membership(guild, user, role="member") == 1
     assert await controller.get_membership(guild, user, role="member") is None
+
+
+@pytest.mark.asyncio
+async def test_menu_session_crud_and_prune(controller: WorkspaceController) -> None:
+    key = "500-600-700"
+    state = {"version": 1, "menu_kind": "taxon", "nested": {"a": 1}}
+    await controller.set_menu_session(key, "taxon", state, "2030-01-01T00:00:00+00:00")
+
+    row = await controller.get_menu_session(key)
+    assert row is not None
+    assert row["menu_kind"] == "taxon"
+    assert row["state"] == state
+    assert row["expires_at"] == "2030-01-01T00:00:00+00:00"
+
+    updated = {"version": 1, "menu_kind": "taxon", "changed": True}
+    await controller.set_menu_session(
+        key, "count", updated, "2030-01-02T00:00:00+00:00"
+    )
+    sessions = await controller.list_menu_sessions()
+    assert list(sessions) == [key]
+    assert sessions[key]["menu_kind"] == "count"
+    assert sessions[key]["state"] == updated
+    assert sessions[key]["expires_at"] == "2030-01-02T00:00:00+00:00"
+
+    assert await controller.prune_menu_sessions("2029-01-01T00:00:00+00:00") == 0
+    assert await controller.prune_menu_sessions("2030-01-03T00:00:00+00:00") == 1
+    assert await controller.get_menu_session(key) is None
+
+    await controller.set_menu_session(key, "taxon", state, "2030-01-01T00:00:00+00:00")
+    assert await controller.delete_menu_session(key) is True
+    assert await controller.delete_menu_session(key) is False

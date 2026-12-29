@@ -221,6 +221,9 @@ prejudice that move: `WorkspaceController` is the seam a client would slot into.
   - **Users & Scope Memberships:** user records (`inat_user_id`, `inat_login`,
     `lang`, `home`, `known_all`) and per-scope user associations (`known_in` / space
     membership, local aliases).
+  - **Menu Sessions:** runtime-only, compressed/versioned snapshots of posted
+    community button menus (`menu_sessions`), so their callbacks survive a bot
+    process restart until timeout; never part of TOML import/export.
 - Implement `CompositeWorkspace` / `LayeredWorkspace` combining:
   1. Writable SQLite store (`WorkspaceController`) as primary authority, and
   2. Read-only `TomlOverlay` (`config.toml` for human-curated overrides/defaults).

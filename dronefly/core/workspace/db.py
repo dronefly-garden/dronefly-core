@@ -148,6 +148,17 @@ CREATE TABLE IF NOT EXISTS scope_memberships (
     UNIQUE (scope_id, member_scope_id, role)
 );
 
+-- Posted Discord menu state (compressed JSON) so button menus survive a bot
+-- restart until their timeout. Per-instance runtime state, never exported.
+CREATE TABLE IF NOT EXISTS menu_sessions (
+    message_key TEXT NOT NULL PRIMARY KEY,
+    menu_kind TEXT NOT NULL,
+    state_blob BLOB NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_scope_links_source
     ON scope_links (source_scope_id);
 CREATE INDEX IF NOT EXISTS idx_scope_links_target
@@ -160,6 +171,8 @@ CREATE INDEX IF NOT EXISTS idx_user_profiles_inat_user_id
     ON user_profiles (inat_user_id);
 CREATE INDEX IF NOT EXISTS idx_scope_memberships_member
     ON scope_memberships (member_scope_id);
+CREATE INDEX IF NOT EXISTS idx_menu_sessions_expires_at
+    ON menu_sessions (expires_at);
 """
 
 

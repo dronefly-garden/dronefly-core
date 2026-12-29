@@ -200,6 +200,19 @@ SQLite:
 The historical schema 2→4 migration is the only operation that still runs
 against Red Config, and it runs before the one-time Red JSON import.
 
+### Runtime-only table: `menu_sessions`
+
+Schema v5 also creates `menu_sessions` for posted Discord menu state that must
+survive a process restart. It is **not** exported to TOML or to Red's
+`settings.json` and is not part of the portable workspace schema: rows are
+versioned, zlib-compressed JSON snapshots of `TaxonMenu`/`CountMenu` source
+state, keyed by `message_key` with `menu_kind`, `expires_at`, and timestamps.
+`WorkspaceController` owns the CRUD/prune methods
+(`set_menu_session`, `get_menu_session`, `list_menu_sessions`,
+`delete_menu_session`, `prune_menu_sessions`); expired or malformed rows are
+discarded by readers. Snapshot format changes are refused by the state version
+rather than migrated.
+
 ### Member badge resolution (bot)
 
 `LayeredContextWorkspace.is_member()` delegates to `LayeredWorkspace.is_member()`

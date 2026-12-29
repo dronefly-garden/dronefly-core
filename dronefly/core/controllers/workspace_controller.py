@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sqlite3
 from typing import Any, Optional
+import zlib
 
 
 from dronefly.core.models.workspace import (
@@ -981,6 +982,124 @@ class WorkspaceController:
             member_scope_key,
             scope_namespace=scope_namespace,
         )
+
+    # --- Menu Sessions (posted menu state across restarts) ---
+
+    @staticmethod
+    def _encode_menu_session(state: dict[str, Any]) -> bytes:
+        return zlib.compress(json.dumps(state).encode("utf-8"))
+
+    @staticmethod
+    def _decode_menu_session(blob: bytes) -> Optional[dict[str, Any]]:
+        try:
+            return json.loads(zlib.decompress(blob).decode("utf-8"))
+        except (TypeError, ValueError, zlib.error):
+            return None
+
+    def _get_menu_session_sync(self, message_key: str) -> Optional[dict[str, Any]]:
+        row = self._conn.execute(
+            "SELECT menu_kind, state_blob, expires_at, created_at, updated_at "
+            "FROM menu_sessions WHERE message_key = ?",
+            (message_key,),
+        ).fetchone()
+        if row is None:
+            return None
+        state = self._decode_menu_session(row["state_blob"])
+        if state is None:
+            return None
+        return {
+            "menu_kind": row["menu_kind"],
+            "state": state,
+            "expires_at": row["expires_at"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    async def get_menu_session(self, message_key: str) -> Optional[dict[str, Any]]:
+        """Return a posted menu's persisted session, if any."""
+        return await self._run(self._get_menu_session_sync, message_key)
+
+    def _set_menu_session_sync(
+        self,
+        message_key: str,
+        menu_kind: str,
+        state: dict[str, Any],
+        expires_at: str,
+    ) -> None:
+        now = utcnow_iso()
+        blob = self._encode_menu_session(state)
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO menu_sessions (
+                    message_key, menu_kind, state_blob, expires_at,
+                    created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (message_key) DO UPDATE SET
+                    menu_kind = excluded.menu_kind,
+                    state_blob = excluded.state_blob,
+                    expires_at = excluded.expires_at,
+                    updated_at = excluded.updated_at
+                """,
+                (message_key, menu_kind, blob, expires_at, now, now),
+            )
+
+    async def set_menu_session(
+        self,
+        message_key: str,
+        menu_kind: str,
+        state: dict[str, Any],
+        expires_at: str,
+    ) -> None:
+        """Insert or update a posted menu session."""
+        await self._run(
+            self._set_menu_session_sync, message_key, menu_kind, state, expires_at
+        )
+
+    def _list_menu_sessions_sync(self) -> dict[str, dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT message_key, menu_kind, state_blob, expires_at, "
+            "created_at, updated_at FROM menu_sessions "
+            "ORDER BY created_at ASC"
+        ).fetchall()
+        sessions: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            sessions[row["message_key"]] = {
+                "menu_kind": row["menu_kind"],
+                "state": self._decode_menu_session(row["state_blob"]),
+                "expires_at": row["expires_at"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+            }
+        return sessions
+
+    async def list_menu_sessions(self) -> dict[str, dict[str, Any]]:
+        """Return all posted menu sessions keyed by message key."""
+        return await self._run(self._list_menu_sessions_sync)
+
+    def _delete_menu_session_sync(self, message_key: str) -> bool:
+        with self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM menu_sessions WHERE message_key = ?",
+                (message_key,),
+            )
+            return (cur.rowcount or 0) > 0
+
+    async def delete_menu_session(self, message_key: str) -> bool:
+        """Delete a posted menu session; returns True if a row was removed."""
+        return await self._run(self._delete_menu_session_sync, message_key)
+
+    def _prune_menu_sessions_sync(self, before: str) -> int:
+        with self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM menu_sessions WHERE expires_at < ?", (before,)
+            )
+            return cur.rowcount or 0
+
+    async def prune_menu_sessions(self, before: str) -> int:
+        """Delete menu sessions that expired before the ISO-8601 timestamp."""
+        return await self._run(self._prune_menu_sessions_sync, before)
 
     # --- Workspace Bundles ---
 
