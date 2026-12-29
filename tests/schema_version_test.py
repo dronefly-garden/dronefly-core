@@ -40,6 +40,23 @@ def test_newer_schema_is_refused() -> None:
         conn.close()
 
 
+def test_existing_v5_db_gains_menu_sessions_table() -> None:
+    """A deployed v5 DB without the runtime table gets it on the next open."""
+    conn = _connect()
+    try:
+        initialize_schema(conn)
+        conn.execute("DROP TABLE menu_sessions")
+        conn.commit()
+        assert initialize_schema(conn) == SCHEMA_VERSION
+        row = conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'menu_sessions'"
+        ).fetchone()
+        assert row is not None
+    finally:
+        conn.close()
+
+
 def test_workspace_db_path_is_per_data_dir(tmp_path: Path) -> None:
     """Each bot instance gets its own DB file inside its own data dir."""
     first = workspace_db_path(tmp_path / "Dronefly")

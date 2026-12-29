@@ -141,3 +141,25 @@ async def test_menu_session_crud_and_prune(controller: WorkspaceController) -> N
     await controller.set_menu_session(key, "taxon", state, "2030-01-01T00:00:00+00:00")
     assert await controller.delete_menu_session(key) is True
     assert await controller.delete_menu_session(key) is False
+
+
+@pytest.mark.asyncio
+async def test_corrupt_menu_session_is_surfaced_for_cleanup(
+    controller: WorkspaceController,
+) -> None:
+    key = "500-600-701"
+    await controller.set_menu_session(
+        key,
+        "taxon",
+        {"version": 1, "menu_kind": "taxon"},
+        "2030-01-01T00:00:00+00:00",
+    )
+    controller._conn.execute(
+        "UPDATE menu_sessions SET state_blob = ? WHERE message_key = ?",
+        (b"not compressed json", key),
+    )
+    controller._conn.commit()
+
+    assert await controller.get_menu_session(key) is None
+    sessions = await controller.list_menu_sessions()
+    assert sessions[key]["state"] is None
