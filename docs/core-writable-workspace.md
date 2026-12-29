@@ -221,10 +221,6 @@ prejudice that move: `WorkspaceController` is the seam a client would slot into.
   - **Users & Scope Memberships:** user records (`inat_user_id`, `inat_login`,
     `lang`, `home`, `known_all`) and per-scope user associations (`known_in` / space
     membership, local aliases).
-  - **Message Interactions:** per-instance cache of parsed Discord iNat embeds
-    (`message_key` -> embed JSON) for reaction-driven interactions, persisted so they
-    survive a cog reload. Ephemeral Discord state, not workspace config: never exported
-    to TOML, and pruned after 14 days unused.
 - Implement `CompositeWorkspace` / `LayeredWorkspace` combining:
   1. Writable SQLite store (`WorkspaceController`) as primary authority, and
   2. Read-only `TomlOverlay` (`config.toml` for human-curated overrides/defaults).

@@ -81,11 +81,6 @@ Canonical TOML layout for `dronefly-core` workspace state, shared by
     - The exporter emits these sections by default (a dump is lossless);
       pass `include_channel_scopes=False` / `include_member_scopes=False`
       to omit them from portable TOML.
-12. `message_interactions` is a per-instance Discord cache of parsed message embeds
-    (`message_key` = `"<guild>-<channel>-<message>"`, or `"<channel>-<message>"` in DMs)
-    that keeps in-place reaction updates across a cog reload. It is runtime state, not
-    workspace config: the TOML exporter never emits it and the builder never reads it.
-    `inatcog` deletes a row on message delete and prunes rows unused for 14 days on load.
 
 ## Layout
 

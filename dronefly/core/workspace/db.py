@@ -148,15 +148,6 @@ CREATE TABLE IF NOT EXISTS scope_memberships (
     UNIQUE (scope_id, member_scope_id, role)
 );
 
--- Ephemeral Discord message-interaction cache (parsed INatEmbed per message).
--- Per-instance runtime state, not workspace config: never exported to TOML.
-CREATE TABLE IF NOT EXISTS message_interactions (
-    message_key TEXT NOT NULL PRIMARY KEY,
-    embed_json TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
 CREATE INDEX IF NOT EXISTS idx_scope_links_source
     ON scope_links (source_scope_id);
 CREATE INDEX IF NOT EXISTS idx_scope_links_target
@@ -169,8 +160,6 @@ CREATE INDEX IF NOT EXISTS idx_user_profiles_inat_user_id
     ON user_profiles (inat_user_id);
 CREATE INDEX IF NOT EXISTS idx_scope_memberships_member
     ON scope_memberships (member_scope_id);
-CREATE INDEX IF NOT EXISTS idx_message_interactions_updated_at
-    ON message_interactions (updated_at);
 """
 
 
