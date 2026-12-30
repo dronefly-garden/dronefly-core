@@ -3,9 +3,9 @@
 Part of the [Dronefly Project](https://github.com/dronefly-garden), developed and
 maintained by the Dronefly Project team.
 
-This is an incomplete rewrite of [Dronefly](https://dronefly.readthedocs.io)
-Discord bot's core components. We're not yet making version guarantees until
-it is more usable.
+Dronefly core provides the platform-agnostic domain models, iNaturalist services, and
+persistence for the Dronefly Project. The 0.7 series is in development and is published as
+pre-releases; there is no API or data compatibility promise until 0.7.0.
 
 ## Workspace storage (schema v5)
 
@@ -20,7 +20,7 @@ are never written back to it. `LayeredWorkspace` is the writable contract; `Work
 ## Dronefly command-line client
 
 The [dronefly-cli](https://github.com/dronefly-garden/dronefly-cli) command-line
-client will provide a standalone text user interface that can perform a usable
+client provides a standalone text user interface that can perform a usable
 subset of Dronefly Discord bot's capabilities, built solely with Dronefly core.
 
 ## Dronefly Discord bot
