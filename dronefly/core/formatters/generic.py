@@ -262,19 +262,23 @@ def format_taxon_establishment_means(
     """
     label = means.establishment_means
     description = MEANS_LABEL_DESC.get(label)
+    place_name = escape_markdown(means.place.display_name)
     if description is None:
         if not all_means:
             return None
-        full_description = f"Establishment means {label} in {means.place.display_name}"
+        full_description = f"Establishment means {label} in {place_name}"
     else:
-        full_description = f"{description} {means.place.display_name}"
+        full_description = f"{description} {place_name}"
     try:
         emoji = MEANS_LABEL_EMOJI[means.establishment_means] + "\u202f"
     except KeyError:
         emoji = ""
     url = f"{WWW_BASE_URL}/listed_taxa/{means.id}"
     if list_title and isinstance(means, ListedTaxon) and means.list.title:
-        _means = f"{emoji}{full_description} {format_link(means.list.title, url)}"
+        _means = (
+            f"{emoji}{full_description} "
+            f"{format_link(escape_markdown(means.list.title), url)}"
+        )
     else:
         _means = f"{emoji}{format_link(full_description, url)}"
     return _means
@@ -307,7 +311,7 @@ def format_taxon_conservation_status(
     description = status.display_name
 
     if brief:
-        linked_status = format_link(description, status.url)
+        linked_status = format_link(escape_markdown(description), status.url)
         if inflect:
             # inflect statuses with single digits in them correctly
             first_word = re.sub(
@@ -320,8 +324,8 @@ def format_taxon_conservation_status(
         else:
             full_description = linked_status
     else:
-        linked_status = format_link(status.authority, status.url)
-        full_description = f"{description} ({linked_status})"
+        linked_status = format_link(escape_markdown(status.authority), status.url)
+        full_description = f"{escape_markdown(description)} ({linked_status})"
 
     return full_description
 
@@ -333,6 +337,7 @@ def format_taxon_names(
     max_len=0,
     hierarchy=False,
     lang=None,
+    with_escapes=True,
 ):
     """Format names of taxa from matched records.
 
@@ -367,7 +372,13 @@ def format_taxon_names(
     delimiter = TAXON_LIST_DELIMITER[int(hierarchy)]
 
     names = [
-        format_taxon_name(taxon, with_term=with_term, hierarchy=hierarchy, lang=lang)
+        format_taxon_name(
+            taxon,
+            with_term=with_term,
+            hierarchy=hierarchy,
+            lang=lang,
+            with_escapes=with_escapes,
+        )
         for taxon in taxa
     ]
 
@@ -410,6 +421,7 @@ def format_taxon_name(
     with_rank: bool = True,
     with_common: bool = True,
     with_italics: bool = True,
+    with_escapes: bool = True,
     lang: str = None,
 ):
     """Format taxon name.
@@ -435,6 +447,10 @@ def format_taxon_name(
         are plain text and are included either way, so same-named taxa at
         different ranks (e.g. Genus vs. Section Taraxacum) stay distinguishable
         in plain-text contexts such as select option labels.
+    with_escapes: bool, optional
+        If specified (default), escape Discord Markdown special characters in
+        the name and common name. Pass False only for plain-text contexts that
+        render no Markdown: select option labels and autocomplete choices.
     lang: str, optional
         If specified, prefer the first name with its locale == lang instead of
         the preferred_common_name.
@@ -479,6 +495,12 @@ def format_taxon_name(
     common = get_common_name() if with_common else None
     name = taxon.name
     rank = taxon.rank
+
+    # Escape the iNat data (names), not our markup (italics, rank, links).
+    if with_escapes:
+        name = escape_markdown(name)
+        if common:
+            common = escape_markdown(common)
 
     # Note: We follow how iNat uses italics taxon names on the website, i.e. we:
     # - don't apply italics to the name when it is rank Genushybrid or Subgenus
@@ -959,7 +981,10 @@ class TaxonListFormatter(ListFormatter):
                     taxon_name, taxon_obs_url(query_response, taxon)
                 )
                 if self.with_common and taxon.preferred_common_name:
-                    formatted_name = f"{formatted_name} ({taxon.preferred_common_name})"
+                    formatted_name = (
+                        f"{formatted_name} "
+                        f"({escape_markdown(taxon.preferred_common_name)})"
+                    )
                 formatted_taxa.append(
                     {
                         "count": formatted_count,
@@ -1291,6 +1316,7 @@ class ObservationFormatter(BaseFormatter):
         with_link=False,
         compact=False,
         with_user=True,
+        with_escapes=True,
         taxon: Taxon = None,
         taxon_summary: TaxonSummary = None,
         community_taxon: Taxon = None,
@@ -1302,10 +1328,15 @@ class ObservationFormatter(BaseFormatter):
         self.with_link = with_link
         self.compact = compact
         self.with_user = with_user
+        self.with_escapes = with_escapes
         self.taxon = taxon or self.obs.taxon
         self.taxon_summary = taxon_summary
         self.community_taxon = community_taxon
         self.community_taxon_summary = community_taxon_summary
+
+    def _escape(self, text):
+        """Escape iNat data; plain (no escapes) for select option text."""
+        return escape_markdown(text) if self.with_escapes else text
 
     def format(self, join_title: bool = True):
         result = self.format_title_summary(with_link=join_title)
@@ -1330,7 +1361,7 @@ class ObservationFormatter(BaseFormatter):
         taxon_str = self.get_taxon_name(taxon)
         if taxon and self.with_link:
             common = (
-                f" ({taxon.preferred_common_name})"
+                f" ({self._escape(taxon.preferred_common_name)})"
                 if taxon.preferred_common_name
                 else ""
             )
@@ -1348,7 +1379,7 @@ class ObservationFormatter(BaseFormatter):
             )
         title += taxon_str
         if not self.compact:
-            title += f" by {self.obs.user.login} " + ICONS.get(
+            title += f" by {self._escape(self.obs.user.login)} " + ICONS.get(
                 self.obs.quality_grade, UNKNOWN_ICON
             )
             if self.obs.faves:
@@ -1368,6 +1399,7 @@ class ObservationFormatter(BaseFormatter):
                 with_rank=not self.compact,
                 with_common=False,
                 with_italics=with_italics,
+                with_escapes=self.with_escapes,
             )
         else:
             taxon_str = "Unknown"
@@ -1394,7 +1426,7 @@ class ObservationFormatter(BaseFormatter):
         login = ""
         if compact:
             if with_user:
-                login = obs.user.login
+                login = self._escape(obs.user.login)
             summary += "\n"
         else:
             summary += "Observed by " + format_user_link(obs.user)
@@ -1406,9 +1438,9 @@ class ObservationFormatter(BaseFormatter):
                 summary += " on " + obs_on
         if obs.place_guess:
             if compact:
-                obs_at = obs.place_guess
+                obs_at = self._escape(obs.place_guess)
             else:
-                summary += " at " + obs.place_guess
+                summary += " at " + self._escape(obs.place_guess)
         if compact:
             line = " ".join((item for item in (login, obs_on, obs_at) if item))
             if len(line) > 32:

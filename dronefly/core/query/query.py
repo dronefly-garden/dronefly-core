@@ -12,7 +12,7 @@ from pyinaturalist.models import Place, Project, Taxon, User
 from requests.exceptions import HTTPError
 
 from ..clients.inat import iNatClient
-from ..formatters.generic import format_taxon_name, format_user_name
+from ..formatters.generic import escape_markdown, format_taxon_name, format_user_name
 from ..models import (
     ControlledTermSelector,
     match_controlled_term,
@@ -601,13 +601,13 @@ class QueryResponse:
             _taxa_description.append(" ".join(_of))
         message += " ".join(_taxa_description)
         if self.project:
-            message += " in " + self.project.title
+            message += " in " + escape_markdown(self.project.title)
         elif self.options:
             project_id = self.options.get("project_id")
             if project_id:
                 message += " in project #" + project_id.replace(",", ", ")
         if self.place:
-            message += " from " + self.place.display_name
+            message += " from " + escape_markdown(self.place.display_name)
         elif self.options:
             place_id = self.options.get("place_id")
             if place_id:
