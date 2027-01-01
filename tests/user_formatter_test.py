@@ -1,6 +1,8 @@
 # pylint: disable=missing-function-docstring
 """Tests for UserFormatter master badge rendering."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from pyinaturalist.models import User
@@ -8,6 +10,7 @@ from pyinaturalist.models import User
 from dronefly.core.formatters.generic import (
     DEFAULT_MASTER_PROJECT_EMOJI,
     UserFormatter,
+    format_user_link,
     format_user_name,
 )
 from dronefly.core.models.stats import ProjectUserStats, StatCount, UserProfile
@@ -45,6 +48,44 @@ def test_format_user_name_without_escapes_is_plain_text():
 def test_format_user_name_plain_login_only_without_escapes():
     user = User(id=123, login="john_doe")
     assert format_user_name(user, with_escapes=False) == "john_doe"
+
+
+def test_format_user_link_uses_plain_link_text():
+    user = User(id=123, login="john_doe", name="John Doe")
+    assert (
+        format_user_link(user)
+        == "[John Doe (john_doe)](https://www.inaturalist.org/people/john_doe)"
+    )
+
+
+def project_stats(project):
+    return ProjectUserStats(
+        project_id=5,
+        project=project,
+        main=True,
+        abbrev=None,
+        emoji=None,
+        obs=StatCount(count=5),
+        spp=StatCount(count=3),
+        taxa=StatCount(count=3),
+    )
+
+
+def test_project_stats_line_links_plain_project_title(user):
+    project = SimpleNamespace(
+        title="BCN_Herps", url="https://www.inaturalist.org/projects/5"
+    )
+    profile = make_profile(user, [project_stats(project)], is_member=False)
+    description = UserFormatter(profile).format_description()
+    assert "[BCN_Herps](https://www.inaturalist.org/projects/5)" in description
+    assert "\\" not in description
+
+
+def test_project_stats_line_escapes_unlinked_project_title(user):
+    project = SimpleNamespace(title="BCN_Herps", url=None)
+    profile = make_profile(user, [project_stats(project)], is_member=False)
+    description = UserFormatter(profile).format_description()
+    assert "BCN\\_Herps" in description
 
 
 def make_profile(user, project_stats, is_member, **badge_kwargs):
