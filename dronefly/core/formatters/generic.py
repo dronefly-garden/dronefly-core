@@ -418,12 +418,16 @@ def format_taxon_name(
         If specified, produces a list item suitable for inclusion in the hierarchy section
         of a taxon embed. See format_taxon_names() for details.
     with_rank: bool, optional
-        If specified and hierarchy=False, includes the rank for ranks higher than species.
+        If specified and hierarchy=False, includes the rank for ranks higher than species,
+        whether or not the name is italicized.
     with_common: bool, optional
         If specified, include common name in parentheses after scientific name.
     with_italics: bool, optional
         If specified (default), render the name in italics according to
-        conventions for the rank.
+        conventions for the rank. The rank prefix and any trinomial abbreviation
+        are plain text and are included either way, so same-named taxa at
+        different ranks (e.g. Genus vs. Section Taraxacum) stay distinguishable
+        in plain-text contexts such as select option labels.
     lang: str, optional
         If specified, prefer the first name with its locale == lang instead of
         the preferred_common_name.
@@ -474,22 +478,33 @@ def format_taxon_name(
     # - do italicize the name for Genus and every rank at species or below
     # - any abbreviated english keywords within italicized intraspecific ranks
     #   are not italicized (spp. var. f.)
-    if rank and with_italics:
+    # The rank prefix and trinomial abbreviation are plain text, independent of
+    # italics: they distinguish same-named taxa at different ranks (e.g. Genus
+    # Taraxacum vs. Section Taraxacum) and are all that distinguishes them when
+    # italics are off (select option labels, autocomplete choices).
+    if rank:
         rank_level = RANK_LEVELS[rank]
-        if rank == "genus" or rank_level <= RANK_LEVELS["species"]:
+        italicize = with_italics and (
+            rank == "genus" or rank_level <= RANK_LEVELS["species"]
+        )
+        if italicize:
             name = f"*{name}*"
         if rank_level > RANK_LEVELS["species"]:
             if hierarchy:
-                bold = ("\n> **", "**") if rank in TAXON_PRIMARY_RANKS else ("", "")
-                name = f"{bold[0]}{name}{bold[1]}"
+                if with_italics and rank in TAXON_PRIMARY_RANKS:
+                    name = f"\n> **{name}**"
             elif with_rank:
                 name = f"{rank.capitalize()} {name}"
-        else:
-            if rank in TRINOMIAL_ABBR:
-                tri = name.split(" ")
-                if len(tri) == 3:
-                    # Note: name already italicized, so close/reopen italics around insertion.
-                    name = f"{tri[0]} {tri[1]}* {TRINOMIAL_ABBR[rank]} *{tri[2]}"
+        elif rank in TRINOMIAL_ABBR:
+            tri = name.split(" ")
+            if len(tri) == 3:
+                abbr = TRINOMIAL_ABBR[rank]
+                if italicize:
+                    # Note: name already italicized, so close/reopen italics
+                    # around insertion.
+                    name = f"{tri[0]} {tri[1]}* {abbr} *{tri[2]}"
+                else:
+                    name = f"{tri[0]} {tri[1]} {abbr} {tri[2]}"
     full_name = f"{name} ({common})" if common else name
     if not taxon.is_active:
         full_name += " \N{HEAVY EXCLAMATION MARK SYMBOL} Inactive Taxon"
