@@ -32,6 +32,21 @@ def ever_stats():
     )
 
 
+def test_format_user_name_escapes_markdown_by_default():
+    user = User(id=123, login="john_doe", name="John_Doe")
+    assert format_user_name(user) == "John\\_Doe (john\\_doe)"
+
+
+def test_format_user_name_without_escapes_is_plain_text():
+    user = User(id=123, login="john_doe", name="John_Doe")
+    assert format_user_name(user, with_escapes=False) == "John_Doe (john_doe)"
+
+
+def test_format_user_name_plain_login_only_without_escapes():
+    user = User(id=123, login="john_doe")
+    assert format_user_name(user, with_escapes=False) == "john_doe"
+
+
 def make_profile(user, project_stats, is_member, **badge_kwargs):
     return UserProfile(
         user=user,

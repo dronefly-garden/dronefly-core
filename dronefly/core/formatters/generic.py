@@ -196,11 +196,25 @@ def format_taxon_list_summary(meta: TaxonListMetadata):
     return response
 
 
-def format_user_name(user: User):
-    """Format user's display name with Markdown special characters escaped."""
+def format_user_name(user: User, with_escapes: bool = True):
+    """Format user's display name, with Markdown special characters escaped.
+
+    Parameters
+    ----------
+    user: User
+        The user to format.
+    with_escapes: bool, optional
+        If specified (default), escape Discord Markdown special characters.
+        Pass False for plain-text contexts that do not render Markdown, such
+        as select option labels and autocomplete choices.
+    """
+
+    def name_text(text):
+        return escape_markdown(text) if with_escapes else text
+
     if user.name:
-        return f"{escape_markdown(user.name)} ({escape_markdown(user.login)})"
-    return escape_markdown(user.login)
+        return f"{name_text(user.name)} ({name_text(user.login)})"
+    return name_text(user.login)
 
 
 def format_user_url(user: User):
