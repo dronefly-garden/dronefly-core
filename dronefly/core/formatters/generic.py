@@ -205,9 +205,8 @@ def format_user_name(user: User, with_escapes: bool = True):
         The user to format.
     with_escapes: bool, optional
         If specified (default), escape Discord Markdown special characters.
-        Pass False for plain-text contexts that do not render Markdown, such
-        as select option labels, autocomplete choices and the text of a
-        masked link.
+        Pass False only for plain-text contexts that render no Markdown:
+        select option labels and autocomplete choices.
     """
 
     def name_text(text):
@@ -224,19 +223,17 @@ def format_user_url(user: User):
 
 
 def format_user_link(user: User):
-    """Format user's profile link as Markdown.
-
-    The link text is plain (see format_link): some Discord clients show
-    Markdown escapes literally inside the text of a masked link.
-    """
-    return f"[{format_user_name(user, with_escapes=False)}]({format_user_url(user)})"
+    """Format user's profile link as Markdown, with the name escaped."""
+    return f"[{format_user_name(user)}]({format_user_url(user)})"
 
 
 def format_link(link_text: str, url: str):
     """Format a Markdown link.
 
-    `link_text` must be plain text: some Discord clients show Markdown (italics
-    and backslash escapes) literally inside the text of a masked link.
+    Markdown in `link_text` is rendered (italics and friends), so escape the
+    iNat or user data in it with escape_markdown before calling; add no
+    escapes to markup we add ourselves. Select option labels are plain text
+    and use no links.
     """
     return f"[{link_text}]({url})" if url else link_text
 
@@ -1826,11 +1823,10 @@ class UserFormatter(BaseFormatter):
             else (stats.project.id if stats.project else None)
         )
         raw_label = stats.abbrev or (stats.project.title if stats.project else "All")
+        # Escape the data (project title), not our markup: see format_link.
+        label = escape_markdown(raw_label, ignore_links=True)
         if stats.project and stats.project.url:
-            # Link text must be plain (see format_link), so no escapes in it.
-            label = format_link(raw_label, stats.project.url)
-        else:
-            label = escape_markdown(raw_label, ignore_links=True)
+            label = format_link(label, stats.project.url)
 
         obs_url, spp_url, taxa_url = self._project_urls(project_id)
         counts = " / ".join(

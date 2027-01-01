@@ -50,11 +50,11 @@ def test_format_user_name_plain_login_only_without_escapes():
     assert format_user_name(user, with_escapes=False) == "john_doe"
 
 
-def test_format_user_link_uses_plain_link_text():
+def test_format_user_link_escapes_link_text():
     user = User(id=123, login="john_doe", name="John Doe")
     assert (
         format_user_link(user)
-        == "[John Doe (john_doe)](https://www.inaturalist.org/people/john_doe)"
+        == "[John Doe (john\\_doe)](https://www.inaturalist.org/people/john_doe)"
     )
 
 
@@ -71,14 +71,13 @@ def project_stats(project):
     )
 
 
-def test_project_stats_line_links_plain_project_title(user):
+def test_project_stats_line_escapes_linked_project_title(user):
     project = SimpleNamespace(
         title="BCN_Herps", url="https://www.inaturalist.org/projects/5"
     )
     profile = make_profile(user, [project_stats(project)], is_member=False)
     description = UserFormatter(profile).format_description()
-    assert "[BCN_Herps](https://www.inaturalist.org/projects/5)" in description
-    assert "\\" not in description
+    assert "[BCN\\_Herps](https://www.inaturalist.org/projects/5)" in description
 
 
 def test_project_stats_line_escapes_unlinked_project_title(user):
