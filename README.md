@@ -5,7 +5,7 @@ maintained by the Dronefly Project team.
 
 Dronefly core provides the platform-agnostic domain models, iNaturalist services, and
 persistence for the Dronefly Project. The 0.7 series is in development and is published as
-pre-releases; there is no API or data compatibility promise until 0.7.0.
+pre-releases; there is no API or data compatibility promise until 0.7.1.
 
 ## Workspace storage (schema v5)
 
