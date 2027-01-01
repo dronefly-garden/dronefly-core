@@ -118,8 +118,8 @@ def test_format(mock_source):
 `43`         └ [Class Taxon 3](https://www.inaturalist.org/observations?user=1&taxon_id=3)
 `43`             └ [Order Taxon 4](https://www.inaturalist.org/observations?user=1&taxon_id=4)
 `43`                 └ [Family Taxon 5](https://www.inaturalist.org/observations?user=1&taxon_id=5)
-`43`                     └ [Genus *Taxon 6*](https://www.inaturalist.org/observations?user=1&taxon_id=6)
-` 1`                         └ [*Taxon 7*](https://www.inaturalist.org/observations?user=1&taxon_id=7)
-` 1`                         └ [*Taxon 8*](https://www.inaturalist.org/observations?user=1&taxon_id=8)
-` 1`                         └ [*Taxon 9*](https://www.inaturalist.org/observations?user=1&taxon_id=9)"""  # noqa: E501
+`43`                     └ [Genus Taxon 6](https://www.inaturalist.org/observations?user=1&taxon_id=6)
+` 1`                         └ [Taxon 7](https://www.inaturalist.org/observations?user=1&taxon_id=7)
+` 1`                         └ [Taxon 8](https://www.inaturalist.org/observations?user=1&taxon_id=8)
+` 1`                         └ [Taxon 9](https://www.inaturalist.org/observations?user=1&taxon_id=9)"""  # noqa: E501
     assert formatted_page == expected_output

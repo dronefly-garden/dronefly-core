@@ -223,17 +223,23 @@ def format_user_url(user: User):
 
 
 def format_user_link(user: User):
-    """Format user's profile link as Markdown, with the name escaped."""
-    return f"[{format_user_name(user)}]({format_user_url(user)})"
+    """Format user's profile link as Markdown.
+
+    The link text is plain (see format_link): embeds render a masked link's
+    text literally, so escapes would show there.
+    """
+    return f"[{format_user_name(user, with_escapes=False)}]({format_user_url(user)})"
 
 
 def format_link(link_text: str, url: str):
     """Format a Markdown link.
 
-    Markdown in `link_text` is rendered (italics and friends), so escape the
-    iNat or user data in it with escape_markdown before calling; add no
-    escapes to markup we add ourselves. Select option labels are plain text
-    and use no links.
+    Discord renders an embed's masked-link text literally: italics and
+    backslash escapes inside `[...]` show as typed there (messages render
+    them, but some accounts show escapes literally even in messages). Most of
+    our output is embeds, so `link_text` is plain data: no Markdown and no
+    escapes. Discriminating data goes through escape_markdown only where it
+    is *not* inside a link (or in select option labels, which are plain too).
     """
     return f"[{link_text}]({url})" if url else link_text
 
@@ -262,7 +268,7 @@ def format_taxon_establishment_means(
     """
     label = means.establishment_means
     description = MEANS_LABEL_DESC.get(label)
-    place_name = escape_markdown(means.place.display_name)
+    place_name = means.place.display_name
     if description is None:
         if not all_means:
             return None
@@ -275,9 +281,10 @@ def format_taxon_establishment_means(
         emoji = ""
     url = f"{WWW_BASE_URL}/listed_taxa/{means.id}"
     if list_title and isinstance(means, ListedTaxon) and means.list.title:
+        # The description is plain text here; only the list title is a link.
         _means = (
-            f"{emoji}{full_description} "
-            f"{format_link(escape_markdown(means.list.title), url)}"
+            f"{emoji}{escape_markdown(full_description)} "
+            f"{format_link(means.list.title, url)}"
         )
     else:
         _means = f"{emoji}{format_link(full_description, url)}"
@@ -311,7 +318,7 @@ def format_taxon_conservation_status(
     description = status.display_name
 
     if brief:
-        linked_status = format_link(escape_markdown(description), status.url)
+        linked_status = format_link(description, status.url)
         if inflect:
             # inflect statuses with single digits in them correctly
             first_word = re.sub(
@@ -324,7 +331,7 @@ def format_taxon_conservation_status(
         else:
             full_description = linked_status
     else:
-        linked_status = format_link(escape_markdown(status.authority), status.url)
+        linked_status = format_link(status.authority, status.url)
         full_description = f"{escape_markdown(description)} ({linked_status})"
 
     return full_description
@@ -688,7 +695,10 @@ class ObservationSearchFormatter(ListFormatter):
         str
             - Describe an observations search page in terms of its query parameters.
         """
-        title = f"{self.short_description} {self.source.query_response.obs_query_description()}"
+        title = (
+            f"{self.short_description} "
+            f"{self.source.query_response.obs_query_description(with_markdown=not self.with_url)}"
+        )
         if self.with_url:
             url = obs_url_from_v1(self.source.query_response.obs_args())
             title = format_link(title, url)
@@ -895,11 +905,14 @@ class TaxonListFormatter(ListFormatter):
               query is for one user. The website doesn't have life list pages
               for any other kind of query.
         """
-        title = f"{self.short_description} {self.source.query_response.obs_query_description()}"
-        if self.with_url:
-            if self.source.query_response.user:
-                url = lifelists_url_from_query_response(self.source.query_response)
-                title = format_link(title, url)
+        linked = bool(self.with_url and self.source.query_response.user)
+        title = (
+            f"{self.short_description} "
+            f"{self.source.query_response.obs_query_description(with_markdown=not linked)}"
+        )
+        if linked:
+            url = lifelists_url_from_query_response(self.source.query_response)
+            title = format_link(title, url)
         return title
 
     def format_page(
@@ -976,7 +989,9 @@ class TaxonListFormatter(ListFormatter):
                 else:
                     taxon_count = taxon.observations_count
                 formatted_count = str(taxon_count).rjust(meta.count_digits)
-                taxon_name = format_taxon_name(taxon, with_common=False)
+                taxon_name = format_taxon_name(
+                    taxon, with_common=False, with_italics=False, with_escapes=False
+                )
                 formatted_name = format_link(
                     taxon_name, taxon_obs_url(query_response, taxon)
                 )
@@ -1232,7 +1247,16 @@ class TaxonFormatter(BaseFormatter):
         """
         title = format_taxon_name(self.taxon, lang=self.lang)
         if self.with_url and self.taxon.url:
-            title = format_link(title, self.taxon.url)
+            # Link text is plain in embeds (see format_link).
+            title = format_link(
+                format_taxon_name(
+                    self.taxon,
+                    lang=self.lang,
+                    with_italics=False,
+                    with_escapes=False,
+                ),
+                self.taxon.url,
+            )
         # TODO: Remove workaround for outstanding pyinat issue #448 when it is resolved:
         # - https://github.com/pyinat/pyinaturalist/issues/448
         matched = self.matched_term or self.taxon.matched_term
@@ -1366,7 +1390,11 @@ class ObservationFormatter(BaseFormatter):
                 else ""
             )
             taxon_str = (
-                format_link(taxon_str, f"{WWW_BASE_URL}/taxa/{taxon.id}") + common
+                format_link(
+                    self.get_taxon_name(taxon, with_italics=False, with_escapes=False),
+                    f"{WWW_BASE_URL}/taxa/{taxon.id}",
+                )
+                + common
             )
         return taxon_str
 
@@ -1374,8 +1402,10 @@ class ObservationFormatter(BaseFormatter):
         title = ""
         taxon_str = self.get_taxon_name(self.taxon, with_italics=with_italics)
         if with_link and self.with_link:
+            # Link text is plain in embeds (see format_link).
             taxon_str = format_link(
-                taxon_str, f"{WWW_BASE_URL}/observations/{self.obs.id}"
+                self.get_taxon_name(self.taxon, with_italics=False, with_escapes=False),
+                f"{WWW_BASE_URL}/observations/{self.obs.id}",
             )
         title += taxon_str
         if not self.compact:
@@ -1392,14 +1422,18 @@ class ObservationFormatter(BaseFormatter):
         delim = " " if self.compact else ", "
         return f"{delim}{ICONS[label]}" + (str(count) if count > 1 else "")
 
-    def get_taxon_name(self, taxon, with_italics: bool = True):
+    def get_taxon_name(
+        self, taxon, with_italics: bool = True, with_escapes: bool = None
+    ):
+        if with_escapes is None:
+            with_escapes = self.with_escapes
         if taxon:
             taxon_str = format_taxon_name(
                 taxon,
                 with_rank=not self.compact,
                 with_common=False,
                 with_italics=with_italics,
-                with_escapes=self.with_escapes,
+                with_escapes=with_escapes,
             )
         else:
             taxon_str = "Unknown"
@@ -1855,10 +1889,11 @@ class UserFormatter(BaseFormatter):
             else (stats.project.id if stats.project else None)
         )
         raw_label = stats.abbrev or (stats.project.title if stats.project else "All")
-        # Escape the data (project title), not our markup: see format_link.
-        label = escape_markdown(raw_label, ignore_links=True)
         if stats.project and stats.project.url:
-            label = format_link(label, stats.project.url)
+            # Link text is plain in embeds (see format_link).
+            label = format_link(raw_label, stats.project.url)
+        else:
+            label = escape_markdown(raw_label, ignore_links=True)
 
         obs_url, spp_url, taxa_url = self._project_urls(project_id)
         counts = " / ".join(

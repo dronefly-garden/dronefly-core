@@ -511,8 +511,15 @@ class QueryResponse:
             kwargs["order"] = str(self.order)
         return kwargs
 
-    def obs_query_description(self, with_adjectives: bool = True):
-        """Description of an observations query."""
+    def obs_query_description(
+        self, with_adjectives: bool = True, with_markdown: bool = True
+    ):
+        """Description of an observations query.
+
+        Set ``with_markdown=False`` for a plain-text description, e.g. when
+        the result is used as the text of a masked link (embeds render link
+        text literally).
+        """
 
         def _format_date(date: str):
             return date.strftime("%b %-d, %Y")
@@ -520,12 +527,23 @@ class QueryResponse:
         def _format_time(time: str):
             return time.strftime("%b %-d, %Y %h:%m %p")
 
+        def _escape(text: str):
+            return escape_markdown(text) if with_markdown else text
+
+        def _user_name(user):
+            return format_user_name(user, with_escapes=with_markdown)
+
         message = ""
         of_taxa_description = ""
         without_taxa_description = ""
         if self.taxon:
             taxon = self.taxon
-            of_taxa_description = format_taxon_name(taxon, with_term=True)
+            of_taxa_description = format_taxon_name(
+                taxon,
+                with_term=True,
+                with_italics=with_markdown,
+                with_escapes=with_markdown,
+            )
         if self.options:
             without_taxon_id = self.options.get("without_taxon_id")
             iconic_taxa = self.options.get("iconic_taxa")
@@ -601,29 +619,29 @@ class QueryResponse:
             _taxa_description.append(" ".join(_of))
         message += " ".join(_taxa_description)
         if self.project:
-            message += " in " + escape_markdown(self.project.title)
+            message += " in " + _escape(self.project.title)
         elif self.options:
             project_id = self.options.get("project_id")
             if project_id:
                 message += " in project #" + project_id.replace(",", ", ")
         if self.place:
-            message += " from " + escape_markdown(self.place.display_name)
+            message += " from " + _escape(self.place.display_name)
         elif self.options:
             place_id = self.options.get("place_id")
             if place_id:
                 message += " from place #" + place_id.replace(",", ", ")
         if self.user:
-            message += " by " + format_user_name(self.user)
+            message += " by " + _user_name(self.user)
         elif self.options:
             user_id = self.options.get("user_id")
             if user_id:
                 message += " by user #" + user_id.replace(",", ", ")
         if self.unobserved_by:
-            message += " unobserved by " + format_user_name(self.unobserved_by)
+            message += " unobserved by " + _user_name(self.unobserved_by)
         if self.id_by:
-            message += " identified by " + format_user_name(self.id_by)
+            message += " identified by " + _user_name(self.id_by)
         if self.except_by:
-            message += " except by " + format_user_name(self.except_by)
+            message += " except by " + _user_name(self.except_by)
         if self.observed and (self.observed.on or self.observed.d1 or self.observed.d2):
             message += " observed "
             if self.observed.on:

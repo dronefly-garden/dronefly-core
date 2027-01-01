@@ -86,7 +86,7 @@ def test_format(mock_source):
     icon = "\N{REPLACEMENT CHARACTER}"
     sel = "\N{BLACK RIGHT-POINTING SMALL TRIANGLE}"
     expected_link = lambda n: (
-        f"[*Genus1 species{str(n).zfill(2)}*]"
+        f"[Genus1 species{str(n).zfill(2)}]"
         f"(https://www.inaturalist.org/observations/{n + 1})"
     )
     expected_summary = f"{en}`Jul-2025                        `{en}{icon}"
